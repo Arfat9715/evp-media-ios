@@ -24,6 +24,8 @@ targets:
       path: EVP/Info.plist
       properties:
         CFBundleDisplayName: EVP Media
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
