@@ -12,6 +12,7 @@ struct SettingsView: View {
     @AppStorage("evp.loopMode") private var loopModeRaw = LoopMode.off.rawValue
     @AppStorage("evp.backgroundAudio") private var backgroundAudio = true
     @AppStorage("evp.appLanguage") private var appLanguage = "en"
+    @FocusState private var audioFieldFocused: Bool
     @State private var confirmClearImported = false
     @State private var confirmClearProgress = false
 
@@ -44,22 +45,29 @@ struct SettingsView: View {
                 Text("Playback engine: MobileVLCKit / libVLC by VideoLAN (LGPL-2.1-or-later). Icons: Phosphor (MIT).")
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.45))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 6)
             }
             .padding(.horizontal, 18)
             .padding(.bottom, 128)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .scrollDismissesKeyboard(.interactively)
+        .onDisappear { evpDismissKeyboard() }
     }
 
     private var header: some View {
         HStack(spacing: 14) {
-            Image("BucketLogo").resizable().scaledToFit().frame(width: 56, height: 56)
+            Image("BucketLogo").renderingMode(.original).resizable().scaledToFit().frame(width: 56, height: 56)
             VStack(alignment: .leading, spacing: 2) {
                 Text(tr("Settings", appLanguage)).font(.largeTitle.bold()).foregroundStyle(.white)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text("EVP Media · Every Video Player Media")
                     .font(.subheadline).foregroundStyle(.white.opacity(0.6))
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.top, 8)
     }
@@ -72,6 +80,7 @@ struct SettingsView: View {
 
     private func group<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(spacing: 0) { content() }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 6)
             .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
     }
@@ -89,12 +98,15 @@ struct SettingsView: View {
                     .background(tint.gradient, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.body).foregroundStyle(.white)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text(subtitle).font(.caption).foregroundStyle(.white.opacity(0.55))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer()
+                .frame(maxWidth: .infinity, alignment: .leading)
                 PhIcon(name: "caret-left", size: 16)
                     .foregroundStyle(.white.opacity(0.4))
                     .rotationEffect(.degrees(180))
+                    .fixedSize()
             }
             .padding(.horizontal, 16).padding(.vertical, 11)
             .contentShape(Rectangle())
@@ -109,6 +121,19 @@ struct SettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) { content() }
                     .padding(18)
+                    .padding(.bottom, 32)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .onDisappear {
+            audioFieldFocused = false
+            evpDismissKeyboard()
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { audioFieldFocused = false }
             }
         }
         .navigationTitle(title)
@@ -117,14 +142,18 @@ struct SettingsView: View {
     }
 
     private func toggleRow(_ title: String, _ subtitle: String, _ value: Binding<Bool>) -> some View {
-        HStack {
+        HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).foregroundStyle(.white)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(subtitle).font(.caption).foregroundStyle(.white.opacity(0.55))
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
             Toggle("", isOn: value).labelsHidden().tint(EVPTheme.orange)
+                .fixedSize()
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
     }
@@ -142,7 +171,9 @@ struct SettingsView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                .frame(maxWidth: .infinity)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
             .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
             VStack(alignment: .leading, spacing: 10) {
@@ -153,9 +184,12 @@ struct SettingsView: View {
                     }
                 }
                 .pickerStyle(.segmented)
+                .frame(maxWidth: .infinity)
                 Text("Also in the player's three-dot menu.")
+                    .fixedSize(horizontal: false, vertical: true)
                     .font(.caption).foregroundStyle(.white.opacity(0.55))
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
             .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
             toggleRow(tr("Background Audio", appLanguage),
@@ -173,7 +207,9 @@ struct SettingsView: View {
                 Slider(value: $subtitleSize, in: 14...32, step: 1).tint(EVPTheme.orange)
                 Text("Applies the next time a video starts, or use Apply Now in the player's CC sheet.")
                     .font(.caption).foregroundStyle(.white.opacity(0.55))
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
             .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
             VStack(alignment: .leading, spacing: 12) {
@@ -187,7 +223,7 @@ struct SettingsView: View {
                                 .frame(width: 34, height: 34)
                                 .overlay(Circle().strokeBorder(
                                     subtitleColor == option.id
-                                        ? EVPTheme.orange : .white.opacity(0.3),
+                                        ? EVPTheme.orange : .black.opacity(0.18),
                                     lineWidth: subtitleColor == option.id ? 3 : 1))
                         }
                         .buttonStyle(GlassPressStyle())
@@ -196,8 +232,10 @@ struct SettingsView: View {
                     Spacer()
                     Text(SubtitleColorOption.option(for: subtitleColor).name)
                         .foregroundStyle(.white.opacity(0.75)).font(.subheadline.bold())
+                        .fixedSize()
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
             .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
         }
@@ -208,13 +246,19 @@ struct SettingsView: View {
             Text("Preferred Audio Language").foregroundStyle(.white).bold()
             Text("When a video has several audio tracks, EVP picks this language automatically. Use a code like en, bn, hi — or leave empty for the original track.")
                 .font(.subheadline).foregroundStyle(.white.opacity(0.65))
+                .fixedSize(horizontal: false, vertical: true)
             TextField("e.g. en", text: $preferredAudioLanguage)
                 .foregroundStyle(.white)
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
+                .focused($audioFieldFocused)
+                .submitLabel(.done)
+                .onSubmit { audioFieldFocused = false }
+                .frame(maxWidth: .infinity)
                 .padding(14)
                 .liquidGlass(cornerRadius: 20)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
     }
@@ -230,14 +274,18 @@ struct SettingsView: View {
     private var appearanceDetail: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 14) {
-                Image("BucketLogo").resizable().scaledToFit().frame(width: 48, height: 48)
+                Image("BucketLogo").renderingMode(.original).resizable().scaledToFit().frame(width: 48, height: 48)
                 VStack(alignment: .leading) {
                     Text("Liquid Glass · Dark").foregroundStyle(.white).bold()
+                        .fixedSize(horizontal: false, vertical: true)
                     Text("Floating glass controls with orange accents, matching iOS 26.")
                         .font(.caption).foregroundStyle(.white.opacity(0.6))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
     }
@@ -250,12 +298,14 @@ struct SettingsView: View {
                         appLanguage = language.rawValue
                     }
                 } label: {
-                    HStack {
+                    HStack(spacing: 12) {
                         Text(language.displayName).foregroundStyle(.white)
-                        Spacer()
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         if appLanguage == language.rawValue {
                             PhIcon(name: "check", size: 20)
                                 .foregroundStyle(EVPTheme.orangeLight)
+                                .fixedSize()
                         }
                     }
                     .padding(.vertical, 6)
@@ -265,47 +315,58 @@ struct SettingsView: View {
             }
             Text("বাংলা translates the main interface. Video titles and track names stay as they are. More languages will be added by the community — EVP Media is open source, translations are welcome.")
                 .font(.caption).foregroundStyle(.white.opacity(0.6))
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
     }
 
     private var storageDetail: some View {
         VStack(spacing: 14) {
-            HStack {
+            HStack(spacing: 12) {
                 Text("Imported Videos").foregroundStyle(.white)
-                Spacer()
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Text(storageText).foregroundStyle(.white.opacity(0.65))
+                    .fixedSize()
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
             .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
             VStack(alignment: .leading, spacing: 10) {
                 Text("Linked Folders").foregroundStyle(.white).bold()
                 Text("Add your Downloads folder once from the Library + button. New videos downloaded there then appear in the Library automatically — no picking one by one. iOS does not let any app silently read other apps' downloads, so this one-time folder pick is required.")
                     .font(.caption).foregroundStyle(.white.opacity(0.6))
+                    .fixedSize(horizontal: false, vertical: true)
                 if store.linkedFolderNames.isEmpty {
                     Text("No folder linked yet.").foregroundStyle(.white.opacity(0.65))
                 }
                 ForEach(store.linkedFolderNames, id: \.self) { name in
-                    HStack {
+                    HStack(spacing: 12) {
                         Text(name).foregroundStyle(.white)
-                        Spacer()
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         Button("Remove", role: .destructive) {
                             Task { await store.removeLinkedFolder(named: name) }
                         }
+                        .fixedSize()
                     }
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
             .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
             Button(role: .destructive) { confirmClearImported = true } label: {
                 Text("Delete Imported Videos").frame(maxWidth: .infinity)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
             .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
             Button(role: .destructive) { confirmClearProgress = true } label: {
                 Text("Clear Watch History").frame(maxWidth: .infinity)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
             .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
         }
@@ -322,20 +383,26 @@ struct SettingsView: View {
     private var aboutDetail: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 14) {
-                Image("BucketLogo").resizable().scaledToFit().frame(width: 56, height: 56)
+                Image("BucketLogo").renderingMode(.original).resizable().scaledToFit().frame(width: 56, height: 56)
                 VStack(alignment: .leading) {
                     Text("EVP Media").font(.title3.bold()).foregroundStyle(.white)
+                        .fixedSize(horizontal: false, vertical: true)
                     Text("Every Video Player Media · Version 1.0")
                         .font(.caption).foregroundStyle(.white.opacity(0.6))
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             Text("A free, open-source video player by Mohammad Arafat — made so nobody is left out, on every device.")
                 .foregroundStyle(.white.opacity(0.8))
-            Divider().overlay(.white.opacity(0.2))
+                .fixedSize(horizontal: false, vertical: true)
+            Divider().overlay(.black.opacity(0.18))
             Text("Credits & Licences").font(.headline).foregroundStyle(.white)
             Text("• Playback engine: MobileVLCKit (libVLC) by VideoLAN and the VLC authors — LGPL-2.1-or-later. Source: code.videolan.org/videolan/VLCKit\n• Icons: Phosphor Icons — MIT.\n• Built with the help of Muse (পিপ).")
                 .font(.subheadline).foregroundStyle(.white.opacity(0.75))
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
     }

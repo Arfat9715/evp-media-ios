@@ -23,6 +23,7 @@ struct PlayerView: View {
     @State private var showAudio = false
     @State private var showSubtitles = false
     @State private var showSpeed = false
+    @State private var showSubtitleStyle = false
     @State private var showInfo = false
     @State private var showEqualizer = false
     @State private var showSleepTimer = false
@@ -35,6 +36,7 @@ struct PlayerView: View {
     @State private var showMoreMenu = false
     @State private var moreMenuSection: MoreMenuSection?
     @Namespace private var moreMenuNamespace
+    @Namespace private var popupNamespace
 
     enum MoreMenuSection { case loop, abRepeat }
     // Sleep timer: wall-clock deadline + 1s ticker for countdown.
@@ -201,6 +203,7 @@ struct PlayerView: View {
                 }
             } else if controlsVisible {
                 controls(compact: compact, landscape: landscape, insets: insets)
+                    .zIndex(3)  // always above the gesture surface
                     .transition(.opacity.combined(with: .scale(scale: 0.985))
                         .combined(with: .offset(y: 8)))
             }
@@ -219,6 +222,21 @@ struct PlayerView: View {
                     .zIndex(6)
                 moreMenuCard(compact: compact, landscape: landscape,
                              insets: insets, fullSize: fullSize)
+                    .zIndex(7)
+            }
+            if (showAudio || showSubtitles || showSpeed), !locked, controlsVisible {
+                smallPopup(compact: compact, insets: insets, fullSize: fullSize).zIndex(8)
+            }
+            if (showInfo || showEqualizer || showSleepTimer), !locked {
+                // Info / Equalizer / Sleep: small glass cards like
+                // the three-dot menu, never a big sheet window.
+                Color.black.opacity(0.28)
+                    .frame(width: fullSize.width, height: fullSize.height)
+                    .contentShape(Rectangle())
+                    .onTapGesture { closeCardPopups() }
+                    .transition(.opacity)
+                    .zIndex(6)
+                cardPopup(compact: compact, insets: insets, fullSize: fullSize)
                     .zIndex(7)
             }
             if let gestureLabel {
@@ -313,6 +331,7 @@ struct PlayerView: View {
                         .padding(.top, insets.top + 64)
                     Spacer()
                 }
+                .allowsHitTesting(false)
             }
             if sleepDeadline != nil, controlsVisible, !locked {
                 VStack {
@@ -348,10 +367,18 @@ struct PlayerView: View {
             }
         }
         .frame(width: fullSize.width, height: fullSize.height)
+        // Pin to safe-area origin first: without this SwiftUI
+        // centres the oversized stack in the safe rect, and in
+        // landscape (notch inset on one side only) the whole
+        // picture shifted/cropped toward the notch side.
+        .frame(width: geo.size.width, height: geo.size.height,
+               alignment: .topLeading)
         // Shift from the safe-area origin back to the physical
         // screen corner: video full-screen, controls inset.
         .offset(x: -geoInsets.leading, y: -geoInsets.top)
         }
+        .preferredColorScheme(.dark)
+        .tint(EVPTheme.orange)
         .statusBarHidden(!controlsVisible || locked)
         .onAppear {
             bindProgress()
@@ -376,16 +403,10 @@ struct PlayerView: View {
         .animation(EVPAnimation.spring, value: gestureLabel)
         .animation(EVPAnimation.spring, value: indicator)
         .animation(EVPAnimation.spring, value: toast)
-        .sheet(isPresented: $showAudio) { audioSheet }
-        .sheet(isPresented: $showSubtitles) { subtitleSheet }
-        .sheet(isPresented: $showSpeed) { speedSheet }
-        .sheet(isPresented: $showInfo) { infoSheet }
-        .sheet(isPresented: $showEqualizer) { equalizerSheet }
-        .sheet(isPresented: $showSleepTimer) { sleepTimerSheet }
         .sheet(isPresented: $showShare) { ShareSheet(items: [url]) }
         .onChange(of: controlsVisible) { _, visible in
             // Controls gone (lock, auto-hide) => menu gone too.
-            if !visible, showMoreMenu { showMoreMenu = false }
+            if !visible { showMoreMenu = false; showAudio = false; showSubtitles = false; showSpeed = false; showSubtitleStyle = false; showInfo = false; showEqualizer = false; showSleepTimer = false }
         }
         .onChange(of: controller.hasEnded) { _, ended in
             if ended { handlePlaybackEnded() }
@@ -421,7 +442,6 @@ struct PlayerView: View {
                 .frame(minHeight: compact ? EVPMetrics.topButtonCompact : EVPMetrics.topButton)
                 .liquidGlass(cornerRadius: (compact ? EVPMetrics.topButtonCompact : EVPMetrics.topButton) / 2)
                 .layoutPriority(0)
-                .elasticDrag(maxOffset: 8, stretch: 0.02)
                 // Rotate sits beside Lock, as approved.
                 GlassCircleButton(icon: "arrows-clockwise", size: compact ? EVPMetrics.topButtonCompact : EVPMetrics.topButton,
                               iconSize: compact ? EVPMetrics.topIconCompact : EVPMetrics.topIcon) { toggleOrientation(landscape: landscape) }
@@ -555,7 +575,7 @@ struct PlayerView: View {
                     closeMoreMenu()
                     showShare = true
                 }
-                Divider().background(.white.opacity(0.14))
+                Divider().background(.black.opacity(0.18))
                     .padding(.horizontal, 12).padding(.vertical, 4)
                 moreMenuRow(icon: loopMode == .one ? "repeat-once" : "repeat",
                             title: tr("Loop", appLanguage),
@@ -700,6 +720,7 @@ struct PlayerView: View {
             .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(GlassPressStyle())
+        .elasticDrag(maxOffset: 8, stretch: 0.025)
         .accessibilityLabel(value.map { "\(title), \($0)" } ?? title)
     }
 
@@ -731,6 +752,7 @@ struct PlayerView: View {
             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(GlassPressStyle())
+        .elasticDrag(maxOffset: 8, stretch: 0.025)
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
@@ -745,6 +767,7 @@ struct PlayerView: View {
                 .frame(width: compact ? 42 : 46, height: compact ? 42 : 46)
                 .liquidGlass(cornerRadius: compact ? 21 : 23,
                              tint: EVPTheme.orange.opacity(0.6))
+                .frame(width: 52, height: 52)
                 .contentShape(Circle())
                 .opacity(enabled ? 1 : 0.35)
         }
@@ -778,7 +801,7 @@ struct PlayerView: View {
     /// live on double-tap left/right, not here.
     private func controllerRow(compact: Bool, landscape: Bool) -> some View {
         ZStack {
-            HStack(spacing: compact ? 18 : 22) {
+            HStack(spacing: 20) {
                 queueButton(icon: "skip-back", enabled: hasPrevious,
                             label: "Previous video", compact: compact) {
                     goPrevious()
@@ -789,6 +812,7 @@ struct PlayerView: View {
                         .foregroundStyle(.white)
                         .frame(width: compact ? 48 : 52, height: compact ? 48 : 52)
                         .liquidGlass(cornerRadius: compact ? 24 : 26, tint: EVPTheme.orange)
+                        .frame(width: 56, height: 56)
                         .contentShape(Circle())
                 }
                 .buttonStyle(GlassPressStyle())
@@ -799,29 +823,12 @@ struct PlayerView: View {
                     goNext()
                 }
             }
-            HStack(spacing: 8) {
-                Spacer()
-                // Fill/Fit beside fullscreen: crop to cover the
-                // display, or whole video with bars.
-                GlassCircleButton(icon: videoFill ? "shrink" : "expand",
-                                  size: compact ? 32 : EVPMetrics.pillHeight,
-                                  iconSize: EVPMetrics.pillIcon,
-                                  tint: videoFill ? EVPTheme.orange : nil) {
-                    toggleFill()
-                }
-                .accessibilityLabel(videoFill ? "Fit video" : "Fill screen")
-                GlassCircleButton(icon: landscape ? "corners-in" : "corners-out",
-                                  size: compact ? 32 : EVPMetrics.pillHeight,
-                                  iconSize: EVPMetrics.pillIcon) {
-                    toggleOrientation(landscape: landscape)
-                }
-                .accessibilityLabel("Fullscreen")
-            }
+            .frame(maxWidth: .infinity, alignment: .center)
         }
     }
 
     private func bottomCapsule(compact: Bool, landscape: Bool, insets: EdgeInsets) -> some View {
-        VStack(spacing: 10) {
+        VStack(spacing: compact ? 2 : 10) {
             HStack(spacing: 10) {
                 Text(formatTime(scrubTime ?? controller.currentTime))
                     .font(.caption.bold()).foregroundStyle(.white)
@@ -829,7 +836,7 @@ struct PlayerView: View {
                     .frame(width: 54, alignment: .leading)
                 SeekBar(value: controller.currentTime, total: controller.totalTime,
                         thumbnail: { await controller.thumbnail(at: $0) },
-                        onScrubChange: { scrubTime = $0 }) { target in
+                        onScrubChange: { scrubTime = $0; if $0 != nil { hideTask?.cancel() } }) { target in
                     controller.seek(to: target)
                     showControls()
                 }
@@ -839,42 +846,51 @@ struct PlayerView: View {
                     .font(.caption.bold()).foregroundStyle(.white)
                     .monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
                     .frame(width: 54, alignment: .trailing)
+                // Side buttons beside the timeline, one aligned row.
+                GlassCircleButton(icon: videoFill ? "shrink" : "expand",
+                                  size: 32, iconSize: EVPMetrics.pillIcon,
+                                  tint: videoFill ? EVPTheme.orange : nil) { toggleFill() }
+                .accessibilityLabel(videoFill ? "Fit video" : "Fill screen")
+                GlassCircleButton(icon: landscape ? "corners-in" : "corners-out",
+                                  size: 32, iconSize: EVPMetrics.pillIcon) {
+                    toggleOrientation(landscape: landscape)
+                }
+                .accessibilityLabel("Fullscreen")
             }
             controllerRow(compact: compact, landscape: landscape)
             if compact {
                 // Portrait: pills share the width equally, volume on its own
                 // row — nothing can overflow or stretch vertically.
                 HStack(spacing: 8) {
-                    pillButton(icon: "speaker-high",
+                    pillButton(kind: .audio, icon: "speaker-high",
                                label: selectedAudioShort == "—" ? "Audio" : selectedAudioShort,
-                               active: false, expand: true) { showAudio = true }
-                    pillButton(icon: "closed-captioning",
+                               active: false, expand: true) { togglePopup(.audio) }
+                    pillButton(kind: .subtitles, icon: "closed-captioning",
                                label: controller.selectedSubtitleID == nil ? "CC Off" : "CC On",
                                active: controller.selectedSubtitleID != nil,
-                               expand: true) { showSubtitles = true }
-                    pillButton(icon: "gauge",
+                               expand: true) { togglePopup(.subtitles) }
+                    pillButton(kind: .speed, icon: "gauge",
                                label: String(format: "%.2gx", controller.rate),
-                               active: controller.rate != 1, expand: true) { showSpeed = true }
+                               active: controller.rate != 1, expand: true) { togglePopup(.speed) }
                 }
                 // No volume slider: side-slide gesture controls volume.
                 // Fullscreen sits in the controller row above.
             } else {
                 HStack(spacing: 10) {
-                    pillButton(icon: "speaker-high",
+                    pillButton(kind: .audio, icon: "speaker-high",
                                label: "Audio · \(selectedAudioShort)",
-                               active: false, expand: false) { showAudio = true }
-                    pillButton(icon: "closed-captioning",
+                               active: false, expand: true) { togglePopup(.audio) }
+                    pillButton(kind: .subtitles, icon: "closed-captioning",
                                label: controller.selectedSubtitleID == nil ? "CC · Off" : "CC · On",
                                active: controller.selectedSubtitleID != nil,
-                               expand: false) { showSubtitles = true }
-                    pillButton(icon: "gauge",
+                               expand: true) { togglePopup(.subtitles) }
+                    pillButton(kind: .speed, icon: "gauge",
                                label: String(format: "%.2gx", controller.rate),
-                               active: controller.rate != 1, expand: false) { showSpeed = true }
-                    Spacer(minLength: 8)
+                               active: controller.rate != 1, expand: true) { togglePopup(.speed) }
                 }
             }
         }
-        .padding(.horizontal, EVPMetrics.barPadding).padding(.vertical, 12)
+        .padding(.horizontal, EVPMetrics.barPadding).padding(.vertical, compact ? 6 : 12)
         .frame(maxWidth: .infinity)
         // The capsule covers much of the landscape screen, so
         // double-tap / vertical swipe starting on its empty
@@ -882,14 +898,17 @@ struct PlayerView: View {
         // underneath before, which the capsule blocks).
         .background { capsuleGestureLayer(insets: insets) }
         .liquidGlass(cornerRadius: EVPMetrics.barRadius)
-        .elasticDrag(maxOffset: 6, stretch: 0.015, enabled: scrubTime == nil)
+        .contentShape(RoundedRectangle(cornerRadius: EVPMetrics.barRadius, style: .continuous))
+        .allowsHitTesting(true)
+        // No elastic drag on the whole capsule: each button/pill inside
+        // squishes on its own, like individual iPhone controls.
     }
 
     private var selectedAudioShort: String {
         controller.audioTracks.first { $0.id == controller.selectedAudioID }?.shortLabel ?? "—"
     }
 
-    private func pillButton(icon: String, label: String, active: Bool, expand: Bool,
+    private func pillButton(kind: SmallPopup, icon: String, label: String, active: Bool, expand: Bool,
                             action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 7) {
@@ -902,86 +921,105 @@ struct PlayerView: View {
             .frame(minWidth: expand ? nil : 118)
             .frame(maxWidth: expand ? .infinity : nil)
             .frame(height: EVPMetrics.pillHeight)
+            .background {
+                // Morph source: the popup card grows out of
+                // this pill, exactly like the three-dot menu.
+                if !popupOpen(kind) {
+                    RoundedRectangle(cornerRadius: EVPMetrics.pillRadius, style: .continuous)
+                        .fill(.white.opacity(0.08))
+                        .matchedGeometryEffect(id: "evp-popup-\(kind)", in: popupNamespace)
+                }
+            }
             .liquidGlass(cornerRadius: EVPMetrics.pillRadius, tint: active ? EVPTheme.orange : nil)
+            .frame(height: 44)  // full iOS hit target, visual pill stays 36
             .contentShape(Capsule())
         }
         .buttonStyle(GlassPressStyle())
         .elasticDrag(maxOffset: 10, stretch: 0.04)
     }
 
+    private func popupOpen(_ kind: SmallPopup) -> Bool {
+        switch kind {
+        case .audio: return showAudio
+        case .subtitles: return showSubtitles
+        case .speed: return showSpeed
+        }
+    }
+    private var openPopupKind: SmallPopup? {
+        if showAudio { return .audio }
+        if showSubtitles { return .subtitles }
+        if showSpeed { return .speed }
+        return nil
+    }
+    private func closeCardPopups() {
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) {
+            showInfo = false; showEqualizer = false; showSleepTimer = false
+        }
+        showControls()
+    }
+
     // MARK: - Sheets
 
-    private var audioSheet: some View {
-        trackSheet(title: "Audio Track") {
-            if controller.audioTracks.isEmpty {
-                Text("This video has one audio track.").foregroundStyle(.white.opacity(0.7))
-            }
-            ForEach(controller.audioTracks) { option in
-                sheetRow(label: option.label,
-                         selected: option.id == controller.selectedAudioID) {
-                    controller.selectAudio(option)
-                    showAudio = false
-                }
-            }
-            delayControls(title: "Audio Delay", ms: controller.audioDelayMs) {
-                controller.setAudioDelayMs($0)
+
+    enum SmallPopup { case audio, subtitles, speed }
+    private func togglePopup(_ kind: SmallPopup) {
+        hideTask?.cancel(); controlsVisible = true
+        if kind != .subtitles { showSubtitleStyle = false }
+        // Same morph spring as the three-dot menu.
+        withAnimation(.spring(response:0.42,dampingFraction:0.78)) {
+            switch kind {
+            case .audio: showAudio.toggle(); showSubtitles=false; showSpeed=false
+            case .subtitles: showSubtitles.toggle(); showAudio=false; showSpeed=false
+            case .speed: showSpeed.toggle(); showAudio=false; showSubtitles=false
             }
         }
+        if showAudio || showSubtitles || showSpeed { /* stay open, no auto-hide */ } else { showControls() }
     }
-
-    /// ± delay stepper used by the Audio and CC sheets.
-    private func delayControls(title: String, ms: Int,
-                               set: @escaping (Int) -> Void) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(title).foregroundStyle(.white).bold()
-                Spacer()
-                Text(ms == 0 ? "0 ms" : String(format: "%+d ms", ms))
-                    .foregroundStyle(EVPTheme.orangeLight).bold().monospacedDigit()
-            }
-            HStack(spacing: 8) {
-                ForEach([-500, -100, -50, 50, 100, 500], id: \.self) { step in
-                    Button(step > 0 ? "+\(step)" : "\(step)") { set(ms + step) }
-                        .font(.subheadline.bold()).foregroundStyle(.white)
-                        .frame(maxWidth: .infinity).padding(.vertical, 9)
-                        .liquidGlass(cornerRadius: 16)
+    private func closePopup() {
+        withAnimation(.spring(response:0.36,dampingFraction:0.86)) { showAudio=false; showSubtitles=false; showSpeed=false; showSubtitleStyle=false }
+        showControls()
+    }
+    private func popupRow(_ label:String, selected:Bool, action:@escaping()->Void)->some View{
+        Button(action:action){ HStack{ Text(label).font(.subheadline.bold()).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8); Spacer(minLength:8); if selected{ PhIcon(name:"check",size:18).foregroundStyle(EVPTheme.orangeLight)} }
+        .padding(.horizontal,14).padding(.vertical,10)
+        .background(selected ? EVPTheme.orange.opacity(0.28) : .white.opacity(0.06), in:RoundedRectangle(cornerRadius:16,style:.continuous))
+        .contentShape(RoundedRectangle(cornerRadius:16,style:.continuous)) }.buttonStyle(GlassPressStyle()).elasticDrag(maxOffset:8,stretch:0.025)
+    }
+    private func smallPopup(compact:Bool,insets:EdgeInsets,fullSize:CGSize)->some View{
+        VStack{ Spacer().allowsHitTesting(false)
+            VStack(alignment:.leading,spacing:6){
+                if showSpeed {
+                    HStack(spacing:6){ ForEach([Float(0.5),1.0,1.5,2.0],id:\.self){ v in
+                        Button{ controller.setRate(v); closePopup() } label:{ Text(String(format:"%.2gx",v)).font(.subheadline.bold()).foregroundStyle(.white).frame(maxWidth:.infinity).padding(.vertical,10).background(controller.rate==v ? EVPTheme.orange.opacity(0.45) : .white.opacity(0.07),in:Capsule()) }.buttonStyle(GlassPressStyle()).elasticDrag(maxOffset:8,stretch:0.04) } }
+                } else if showAudio {
+                    if controller.audioTracks.isEmpty { Text("One audio track").font(.subheadline.bold()).foregroundStyle(.white.opacity(0.8)).padding(.horizontal,6).padding(.vertical,4) }
+                    ForEach(controller.audioTracks){ o in popupRow(o.shortLabel,selected:o.id==controller.selectedAudioID){ controller.selectAudio(o); closePopup() } }
+                } else if showSubtitles, showSubtitleStyle {
+                    popupRow("‹  " + tr("Subtitle Style",appLanguage),selected:false){ withAnimation(.spring(response:0.38,dampingFraction:0.85)){ showSubtitleStyle=false } }
+                    subtitleStyleControls
+                } else if showSubtitles {
+                    popupRow("Off",selected:controller.selectedSubtitleID==nil){ controller.selectSubtitle(nil); closePopup() }
+                    if controller.subtitles.isEmpty { Text("No subtitle tracks").font(.caption.bold()).foregroundStyle(.white.opacity(0.65)).padding(.horizontal,6) }
+                    ForEach(controller.subtitles){ o in popupRow(o.label,selected:o.id==controller.selectedSubtitleID){ controller.selectSubtitle(o); closePopup() } }
+                    popupRow(tr("Subtitle Style",appLanguage),selected:false){ withAnimation(.spring(response:0.38,dampingFraction:0.85)){ showSubtitleStyle=true } }
                 }
             }
-            if ms != 0 {
-                Button("Reset to 0") { set(0) }
-                    .font(.subheadline.bold()).foregroundStyle(EVPTheme.orangeLight)
-            }
-            Text("Positive delays this stream; negative plays it earlier.")
-                .font(.caption).foregroundStyle(.white.opacity(0.55))
-        }
-        .padding(16)
-        .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
-        .padding(.top, 8)
-    }
-
-    private var subtitleSheet: some View {
-        trackSheet(title: "Subtitles") {
-            sheetRow(label: "Off", selected: controller.selectedSubtitleID == nil) {
-                controller.selectSubtitle(nil)
-                showSubtitles = false
-            }
-            if controller.subtitles.isEmpty {
-                Text("No subtitle tracks in this video.").foregroundStyle(.white.opacity(0.7))
-            }
-            ForEach(controller.subtitles) { option in
-                sheetRow(label: option.label,
-                         selected: option.id == controller.selectedSubtitleID) {
-                    controller.selectSubtitle(option)
-                    showSubtitles = false
+            .padding(8).frame(maxWidth:compact ? 330 : 360)
+            .background {
+                if let kind = openPopupKind {
+                    RoundedRectangle(cornerRadius:24,style:.continuous)
+                        .fill(.white.opacity(0.08))
+                        .matchedGeometryEffect(id:"evp-popup-\(kind)",in:popupNamespace)
                 }
             }
-            subtitleStyleControls
-            delayControls(title: "Subtitle Delay", ms: controller.subtitleDelayMs) {
-                controller.setSubtitleDelayMs($0)
-            }
+            .liquidGlass(cornerRadius:24)
+            .padding(.leading,(compact ? 12:16)+insets.leading).padding(.trailing,(compact ? 12:16)+insets.trailing)
+            // Sit just above bottom capsule (seek+transport+pills)
+            .padding(.bottom,insets.bottom + (compact ? 196 : 188))
+            .transition(.opacity.combined(with:.scale(scale:0.82,anchor:.bottom)).combined(with:.offset(y:10)))
         }
+        .frame(width:fullSize.width,height:fullSize.height)
     }
-
     /// Subtitle size + colour, inside the CC sheet as requested.
     /// libVLC reads these when media is created, so Apply Now
     /// rebuilds playback at the same position with the new style.
@@ -1005,10 +1043,11 @@ struct PlayerView: View {
                             .frame(width: 34, height: 34)
                             .overlay(Circle().strokeBorder(
                                 subtitleColor == option.id
-                                    ? EVPTheme.orange : .white.opacity(0.3),
+                                    ? EVPTheme.orange : .black.opacity(0.18),
                                 lineWidth: subtitleColor == option.id ? 3 : 1))
                     }
                     .buttonStyle(GlassPressStyle())
+                    .elasticDrag(maxOffset: 8, stretch: 0.05)
                     .accessibilityLabel(option.name)
                 }
                 Spacer()
@@ -1016,8 +1055,8 @@ struct PlayerView: View {
                     .foregroundStyle(.white.opacity(0.75)).font(.subheadline.bold())
             }
             Button {
-                showSubtitles = false
                 controller.applySubtitleStyle()
+                closePopup()
                 showToast("Subtitle style applied")
                 showControls()
             } label: {
@@ -1026,28 +1065,15 @@ struct PlayerView: View {
                     .liquidGlass(cornerRadius: 18, tint: EVPTheme.orange)
             }
             .buttonStyle(GlassPressStyle())
+            .elasticDrag(maxOffset: 8, stretch: 0.02)
             Text("Style also applies automatically to the next video.")
                 .font(.caption).foregroundStyle(.white.opacity(0.55))
         }
-        .padding(16)
-        .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
-        .padding(.top, 8)
+        .padding(.horizontal, 8).padding(.vertical, 4)
     }
 
-    private var speedSheet: some View {
-        trackSheet(title: "Playback Speed") {
-            ForEach([Float(0.5), 0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { value in
-                sheetRow(label: String(format: "%.2gx", value),
-                         selected: controller.rate == value) {
-                    controller.setRate(value)
-                    showSpeed = false
-                }
-            }
-        }
-    }
-
-    private var infoSheet: some View {
-        trackSheet(title: "Video Info") {
+    private var infoContent: some View {
+        VStack(spacing: 2) {
             ForEach(controller.videoInfo, id: \.0) { row in
                 HStack {
                     Text(row.0).foregroundStyle(.white.opacity(0.65))
@@ -1059,19 +1085,36 @@ struct PlayerView: View {
         }
     }
 
-    private func trackSheet<Content: View>(title: String,
-                                           @ViewBuilder content: () -> Content) -> some View {
-        ZStack {
-            EVPTheme.background.ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 8) {
-                Text(title).font(.title3.bold()).foregroundStyle(.white)
-                    .padding(.bottom, 8)
-                ScrollView { VStack(spacing: 8) { content() } }
-            }
-            .padding(22)
+    /// Small glass card for Video Info / Equalizer / Sleep
+    /// Timer: morphs in under the three-dot button with the
+    /// same spring as the menu, scrolls inside its own cap,
+    /// backdrop tap closes. No sheet window anywhere.
+    private func cardPopup(compact: Bool, insets: EdgeInsets, fullSize: CGSize) -> some View {
+        let title = showInfo ? "Video Info"
+            : showEqualizer ? tr("Equalizer", appLanguage)
+            : tr("Sleep Timer", appLanguage)
+        let cardWidth = min(360, fullSize.width - insets.leading - insets.trailing - 24)
+        let top = insets.top + 10 + (compact ? EVPMetrics.topButtonCompact : EVPMetrics.topButton) + 8
+        let maxHeight = max(220, fullSize.height - top - insets.bottom - 16)
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.headline.bold()).foregroundStyle(.white)
+            if showEqualizer {
+                // Only the equalizer is tall enough to scroll;
+                // info/sleep hug their content like a menu card.
+                ScrollView(showsIndicators: false) { equalizerContent }
+                    .frame(maxHeight: maxHeight - 52)
+            } else if showInfo { infoContent }
+            else { sleepTimerContent }
         }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
+        .padding(16)
+        .frame(width: cardWidth)
+        .liquidGlass(cornerRadius: 26)
+        .transition(.opacity
+            .combined(with: .scale(scale: 0.82, anchor: .topTrailing))
+            .combined(with: .offset(y: -6)))
+        .padding(.top, top)
+        .padding(.trailing, (compact ? 12 : 16) + insets.trailing)
+        .frame(width: fullSize.width, height: fullSize.height, alignment: .topTrailing)
     }
 
     private func sheetRow(label: String, selected: Bool, action: @escaping () -> Void) -> some View {
@@ -1086,13 +1129,14 @@ struct PlayerView: View {
             .padding(.horizontal, 16).padding(.vertical, 14)
             .liquidGlass(cornerRadius: 20, tint: selected ? EVPTheme.orange.opacity(0.5) : nil)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(GlassPressStyle())
+        .elasticDrag(maxOffset: 8, stretch: 0.02)
     }
 
     // MARK: - Equalizer & sleep timer sheets
 
-    private var equalizerSheet: some View {
-        trackSheet(title: tr("Equalizer", appLanguage)) {
+    private var equalizerContent: some View {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Equalizer").foregroundStyle(.white).bold()
@@ -1119,6 +1163,8 @@ struct PlayerView: View {
                                          tint: controller.eqEnabled
                                              && controller.eqPresetName == name
                                              ? EVPTheme.orange : nil)
+                            .buttonStyle(GlassPressStyle())
+                            .elasticDrag(maxOffset: 8, stretch: 0.04)
                     }
                 }
                 .padding(.vertical, 2)
@@ -1163,8 +1209,8 @@ struct PlayerView: View {
         }
     }
 
-    private var sleepTimerSheet: some View {
-        trackSheet(title: tr("Sleep Timer", appLanguage)) {
+    private var sleepTimerContent: some View {
+        VStack(alignment: .leading, spacing: 8) {
             if sleepDeadline != nil {
                 HStack(spacing: 10) {
                     PhIcon(name: "moon", size: 22).foregroundStyle(EVPTheme.orangeLight)
@@ -1194,7 +1240,8 @@ struct PlayerView: View {
                         .padding(.horizontal, 16).padding(.vertical, 14)
                         .liquidGlass(cornerRadius: 20)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(GlassPressStyle())
+                .elasticDrag(maxOffset: 8, stretch: 0.02)
             }
             Text("Playback pauses when the timer ends.")
                 .font(.caption).foregroundStyle(.white.opacity(0.55))
@@ -1298,26 +1345,16 @@ struct PlayerView: View {
         GeometryReader { geo in
             Color.clear
                 .contentShape(Rectangle())
+                // Double-tap only. A drag recognizer here covered
+                // the whole capsule (under every button) and stole
+                // / cancelled bottom-button taps in testing, so
+                // volume/brightness/seek swipes start on the video
+                // surface, never on the controller capsule.
                 .simultaneousGesture(
                     SpatialTapGesture(count: 2).onEnded { value in
                         guard geo.size.width > 0 else { return }
                         handleDoubleTap(value.location.x / geo.size.width)
                     })
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 12)
-                        .onChanged { drag in
-                            if panMode == .undecided { handlePanBegan() }
-                            let fraction = geo.size.width > 0
-                                ? drag.startLocation.x / geo.size.width : 0.5
-                            handlePanChanged(
-                                CGSize(width: drag.translation.width,
-                                       height: drag.translation.height),
-                                startFraction: fraction)
-                        }
-                        .onEnded { drag in
-                            handlePanEnded(CGSize(width: drag.translation.width,
-                                                  height: drag.translation.height))
-                        })
         }
     }
 
@@ -1343,6 +1380,15 @@ struct PlayerView: View {
             return
         }
         if controlsVisible {
+            // A tap that lands on the bottom capsule or top bar
+            // (even between buttons) must never hide the
+            // controls — that made bottom buttons feel dead:
+            // a near-miss hid everything instead of pressing.
+            if point.y > size.height - insets.bottom - 196
+                || point.y < insets.top + 72 {
+                showControls()
+                return
+            }
             pendingTapTask?.cancel()
             hideTask?.cancel()
             withAnimation(EVPAnimation.spring) { controlsVisible = false }
@@ -1376,24 +1422,29 @@ struct PlayerView: View {
                   abs(point.x - (center.x + queueOffset)) < 30,
                   abs(point.y - center.y) < 30 {
             action = { goNext() }
-        } else if abs(point.y - pillY) < 24 {
-            // Audio / CC / speed pills: first tap opens the sheet.
-            if compact {
-                let inner = size.width - 2 * ((compact ? 12 : 16) + EVPMetrics.barPadding)
-                    - insets.leading - insets.trailing
-                let third = inner / 3
-                let x = point.x - (compact ? 12 : 16) - insets.leading
-                    - EVPMetrics.barPadding
-                if x < third { action = { showAudio = true } }
-                else if x < third * 2 { action = { showSubtitles = true } }
-                else { action = { showSpeed = true } }
+        } else if abs(point.y - (center.y - (compact ? 24 : 26) - 24)) < 24,
+                  point.x > size.width - (compact ? 12 : 16) - insets.trailing
+                      - EVPMetrics.barPadding - 84 {
+            // Fill / Fullscreen beside the timeline, right side:
+            // first tap works too, not just showing controls.
+            let rightEdge = size.width - (compact ? 12 : 16) - insets.trailing
+                - EVPMetrics.barPadding
+            if point.x > rightEdge - 42 {
+                action = { toggleOrientation(landscape: landscape) }
             } else {
-                let startX = 16 + insets.leading + EVPMetrics.barPadding
-                if point.x < startX + 128 { action = { showAudio = true } }
-                else if point.x < startX + 256 { action = { showSubtitles = true } }
-                else if point.x < startX + 384 { action = { showSpeed = true } }
-                else { action = nil }
+                action = { toggleFill() }
             }
+        } else if abs(point.y - pillY) < 26 {
+            // Audio / CC / speed pills share the width equally
+            // in both orientations: first tap opens the popup.
+            let inner = size.width - 2 * ((compact ? 12 : 16) + EVPMetrics.barPadding)
+                - insets.leading - insets.trailing
+            let third = inner / 3
+            let x = point.x - (compact ? 12 : 16) - insets.leading
+                - EVPMetrics.barPadding
+            if x < third { action = { togglePopup(.audio) } }
+            else if x < third * 2 { action = { togglePopup(.subtitles) } }
+            else { action = { togglePopup(.speed) } }
         } else if abs(point.y - topY) < 28 {
             // Top row: back / rotate / lock / three-dot menu.
             if point.x < (compact ? 12 : 16) + insets.leading + topStep {
@@ -1492,9 +1543,9 @@ struct PlayerView: View {
     private func showControls() {
         controlsVisible = true
         hideTask?.cancel()
-        hideTask = Task {
-            try? await Task.sleep(nanoseconds: 6_000_000_000)
-            if !Task.isCancelled, controller.isPlaying, !locked, !showMoreMenu {
+        hideTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 10_000_000_000)
+            if !Task.isCancelled, controller.isPlaying, !locked, !showMoreMenu, !showAudio, !showSubtitles, !showSpeed, !showInfo, !showEqualizer, !showSleepTimer, !showShare, !showSubtitleStyle, scrubTime == nil {
                 withAnimation(EVPAnimation.spring) { controlsVisible = false }
             }
         }
@@ -1584,7 +1635,7 @@ struct SeekBar: View {
                 Capsule().fill(LinearGradient(colors: [EVPTheme.orangeLight, EVPTheme.orange],
                                               startPoint: .leading, endPoint: .trailing))
                     .frame(width: geo.size.width * fraction, height: trackHeight)
-                Circle().fill(.white)
+                Circle().fill(EVPTheme.orangeLight)
                     .frame(width: knob, height: knob)
                     .shadow(color: .black.opacity(0.45), radius: 5, y: 2)
                     .offset(x: min(max(0, geo.size.width * fraction - knob / 2),
@@ -1657,7 +1708,7 @@ struct SeekBar: View {
                     .frame(width: 104, height: 59)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(.white.opacity(0.35), lineWidth: 1))
+                        .strokeBorder(.black.opacity(0.18), lineWidth: 1))
             }
             Text(formatTime(time))
                 .font(.caption.bold()).foregroundStyle(.white).monospacedDigit()

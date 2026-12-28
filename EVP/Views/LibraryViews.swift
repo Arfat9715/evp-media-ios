@@ -1,6 +1,7 @@
 import AVFoundation
 import Photos
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct ThumbnailView: View {
@@ -140,9 +141,9 @@ struct LibraryView: View {
     @AppStorage("evp.appLanguage") private var appLanguage = "en"
     @Binding var playing: PlayRequest?
     @State private var search = ""
-    @State private var importing = false
-    @State private var linkingFolder = false
+    @State private var importRequest: ImportRequest?
     @State private var sortNewest = true
+    @FocusState private var searchFocused: Bool
 
     private var filtered: [VideoItem] {
         var list = store.videos
@@ -219,22 +220,44 @@ struct LibraryView: View {
             .padding(.horizontal, 18)
             .padding(.bottom, 128)
         }
+        .scrollDismissesKeyboard(.interactively)
         .onAppear { Task { await store.reload() } }
-        .fileImporter(isPresented: $importing,
-                      allowedContentTypes: [.movie, .video, .mpeg4Movie, .quickTimeMovie]
-                        + ["mkv", "avi", "webm", "wmv", "flv", "ts", "m2ts"]
-                            .compactMap { UTType(filenameExtension: $0) },
-                      allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result {
-                Task { await store.importFiles(urls) }
+        .onDisappear {
+            // Tab switch, folder push or player open: the search
+            // keyboard must not stay up over the next screen.
+            searchFocused = false
+            evpDismissKeyboard()
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { searchFocused = false }
             }
         }
-        .fileImporter(isPresented: $linkingFolder,
-                      allowedContentTypes: [.folder],
-                      allowsMultipleSelection: false) { result in
-            if case .success(let urls) = result, let url = urls.first {
-                Task { await store.addLinkedFolder(url) }
+        .sheet(item: $importRequest) { request in
+            DocumentPicker(request: request) { urls in
+                importRequest = nil
+                switch request {
+                case .videos:
+                    if !urls.isEmpty { Task { await store.importFiles(urls) } }
+                case .folder:
+                    if let url = urls.first { Task { await store.addLinkedFolder(url) } }
+                }
             }
+            .ignoresSafeArea()
+        }
+    }
+
+    /// Present the picker only after the + Menu has finished dismissing.
+    /// Setting the presentation state inside the Menu button action made
+    /// SwiftUI try to present while the menu was still on screen, the
+    /// presentation was dropped, and the state stayed "presented" — so
+    /// Import Videos appeared to do nothing, every time.
+    private func presentImport(_ request: ImportRequest) {
+        searchFocused = false
+        evpDismissKeyboard()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            importRequest = request
         }
     }
 
@@ -263,7 +286,7 @@ struct LibraryView: View {
 
     private var header: some View {
         HStack(spacing: 14) {
-            Image("BucketLogo").resizable().scaledToFit().frame(width: 52, height: 52)
+            Image("BucketLogo").renderingMode(.original).resizable().scaledToFit().frame(width: 52, height: 52)
             VStack(alignment: .leading, spacing: 2) {
                 Text("EVP ") .font(.title.bold()).foregroundStyle(.white)
                 + Text("Media").font(.title.bold()).foregroundStyle(EVPTheme.orangeLight)
@@ -272,10 +295,10 @@ struct LibraryView: View {
             }
             Spacer()
             Menu {
-                Button { importing = true } label: {
+                Button { presentImport(.videos) } label: {
                     Label { Text(tr("Import Videos", appLanguage)) } icon: { PhIcon(name: "download-simple", size: 18) }
                 }
-                Button { linkingFolder = true } label: {
+                Button { presentImport(.folder) } label: {
                     Label { Text(tr("Add Folder (e.g. Downloads)", appLanguage)) } icon: { PhIcon(name: "folder", size: 18) }
                 }
             } label: {
@@ -318,6 +341,10 @@ struct LibraryView: View {
             TextField(tr("Search videos, folders…", appLanguage), text: $search)
                 .foregroundStyle(.white)
                 .autocorrectionDisabled()
+                .focused($searchFocused)
+                .submitLabel(.search)
+                .onSubmit { searchFocused = false }
+                .frame(maxWidth: .infinity)
             if !search.isEmpty {
                 Button { search = "" } label: {
                     PhIcon(name: "x", size: 16).foregroundStyle(.white.opacity(0.6))
@@ -491,6 +518,68 @@ struct FavoritesView: View {
                 }
                 .contextMenu { menu(item) }
             }
+        }
+    }
+}
+
+// MARK: - Import picker
+
+/// Which picker the + button asked for. One sheet, one picker — the old
+/// code stacked two `.fileImporter` modifiers on the same view, and
+/// SwiftUI only honours one of them, so neither reliably appeared.
+enum ImportRequest: Identifiable {
+    case videos
+    case folder
+
+    var id: String { self == .videos ? "videos" : "folder" }
+
+    var contentTypes: [UTType] {
+        switch self {
+        case .videos:
+            return [.movie, .video, .mpeg4Movie, .quickTimeMovie]
+                + ["mkv", "avi", "webm", "wmv", "flv", "ts", "m2ts"]
+                    .compactMap { UTType(filenameExtension: $0) }
+        case .folder:
+            return [.folder]
+        }
+    }
+}
+
+/// UIDocumentPickerViewController wrapped for SwiftUI. `asCopy: false`
+/// keeps the original security-scoped URLs: LibraryStore copies imported
+/// videos into Documents itself and bookmarks linked folders, both of
+/// which need access to the real file/folder, not a temporary copy.
+struct DocumentPicker: UIViewControllerRepresentable {
+    let request: ImportRequest
+    let onPick: ([URL]) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(
+            forOpeningContentTypes: request.contentTypes, asCopy: false)
+        picker.delegate = context.coordinator
+        picker.allowsMultipleSelection = request == .videos
+        picker.shouldShowFileExtensions = true
+        return picker
+    }
+
+    func updateUIViewController(_ picker: UIDocumentPickerViewController,
+                                context: Context) {
+        context.coordinator.parent = self
+    }
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        var parent: DocumentPicker
+        init(parent: DocumentPicker) { self.parent = parent }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController,
+                            didPickDocumentsAt urls: [URL]) {
+            parent.onPick(urls)
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            parent.onPick([])
         }
     }
 }

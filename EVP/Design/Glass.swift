@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 enum EVPTheme {
     static let orange = Color(red: 1.0, green: 0.48, blue: 0.08)
@@ -39,7 +40,8 @@ struct GlassPressStyle: ButtonStyle {
     }
 }
 
-/// Apple Gallery-style elastic drag: pulling a button, pill or bar
+/// Apple Gallery-style elastic drag, per individual button/pill only
+/// (never a whole bar/capsule): pulling that one control
 /// moves and stretches it slightly toward the finger (rubber-band,
 /// capped so it never travels far), and letting go springs it back
 /// with a soft bounce. It is a *simultaneous* gesture with a small
@@ -62,7 +64,7 @@ struct ElasticDragModifier: ViewModifier {
             .scaleEffect(x: scaleX, y: scaleY, anchor: anchor)
             .offset(offset)
             .simultaneousGesture(
-                DragGesture(minimumDistance: 10)  // taps with slight finger jitter still fire (CC/speed first tap)
+                DragGesture(minimumDistance: 16)  // remote/real taps drift a few pt; below this the button tap must win
                     .onChanged { value in
                         guard enabled else { return }
                         let t = value.translation
@@ -125,13 +127,13 @@ struct GlassModifier: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
             content
-                .background(tint?.opacity(0.35) ?? Color.clear)
+                .background(tint?.opacity(0.35) ?? Color.black.opacity(0.38))
                 .glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                 .overlay(rim)
                 .shadow(color: .black.opacity(0.30), radius: 16, y: 7)
         } else {
             content
-                .background((tint ?? Color.white).opacity(tint == nil ? 0.06 : 0.28),
+                .background((tint ?? Color.black).opacity(tint == nil ? 0.42 : 0.28),
                             in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
                 .overlay(rim)
@@ -142,8 +144,8 @@ struct GlassModifier: ViewModifier {
     private var rim: some View {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             .strokeBorder(
-                LinearGradient(colors: [.white.opacity(0.70), .white.opacity(0.10),
-                                        .white.opacity(0.06), .white.opacity(0.32)],
+                LinearGradient(colors: [.black.opacity(0.22), .black.opacity(0.08),
+                                        .black.opacity(0.05), .black.opacity(0.14)],
                                startPoint: .topLeading, endPoint: .bottomTrailing),
                 lineWidth: 1.2)
     }
@@ -180,11 +182,22 @@ struct GlassCircleButton: View {
                 .foregroundStyle(.white)
                 .frame(width: size, height: size)
                 .liquidGlass(cornerRadius: size / 2, tint: tint)
+                .frame(width: max(size, 44), height: max(size, 44))
                 .contentShape(Circle())
         }
         .buttonStyle(GlassPressStyle())
         .elasticDrag()
     }
+}
+
+/// Resign whatever text field is first responder, wherever it lives.
+/// Switching tabs replaces the whole tab view (`.id(tab)` in RootView),
+/// and SwiftUI does not reliably take the keyboard down with a removed
+/// TextField — it stayed floating over the next tab/screen. Every tab
+/// switch, navigation push/pop and picker presentation calls this first.
+func evpDismissKeyboard() {
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                    to: nil, from: nil, for: nil)
 }
 
 func formatTime(_ seconds: TimeInterval) -> String {

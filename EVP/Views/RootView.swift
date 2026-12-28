@@ -80,8 +80,13 @@ struct RootView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await store.reload() } }
         }
+        .onChange(of: tab) { _, _ in
+            // Covers programmatic tab changes too (onOpenURL).
+            evpDismissKeyboard()
+        }
         .onChange(of: playing) { _, request in
             guard let request else { return }
+            evpDismissKeyboard()
             Task { await prepare(request) }
         }
         .fullScreenCover(item: Binding(
@@ -146,7 +151,12 @@ struct RootView: View {
     }
 
     private func tabButton(_ index: Int, icon: String, label: String) -> some View {
-        Button { withAnimation(EVPAnimation.spring) { tab = index } } label: {
+        Button {
+            // Before the switch, so the search keyboard never carries
+            // over and floats above the next tab.
+            evpDismissKeyboard()
+            withAnimation(EVPAnimation.spring) { tab = index }
+        } label: {
             VStack(spacing: 3) {
                 PhIcon(name: icon, size: 24)
                 Text(label).font(.caption2.bold())
@@ -162,6 +172,7 @@ struct RootView: View {
             }
         }
         .buttonStyle(GlassPressStyle())
+        .elasticDrag(maxOffset: 8, stretch: 0.03)
     }
 
     /// Small native-style first-open dialog: just Allow / Don't Allow.
@@ -169,7 +180,7 @@ struct RootView: View {
         ZStack {
             Color.black.opacity(0.55).ignoresSafeArea()
             VStack(spacing: 0) {
-                Image("BucketLogo").resizable().scaledToFit()
+                Image("BucketLogo").renderingMode(.original).resizable().scaledToFit()
                     .frame(width: 54, height: 54)
                     .padding(.top, 22)
                 Text("EVP Media Would Like to Access Your Videos")
@@ -185,7 +196,7 @@ struct RootView: View {
                     .padding(.horizontal, 22)
                     .padding(.top, 6)
                     .padding(.bottom, 20)
-                Divider().overlay(.white.opacity(0.18))
+                Divider().overlay(.black.opacity(0.18))
                 HStack(spacing: 0) {
                     Button("Don't Allow") {
                         askedPermission = true
@@ -194,7 +205,7 @@ struct RootView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 15)
                     .foregroundStyle(.white.opacity(0.85))
-                    Divider().frame(height: 48).overlay(.white.opacity(0.18))
+                    Divider().frame(height: 48).overlay(.black.opacity(0.18))
                     Button("Allow") {
                         askedPermission = true
                         Task { await store.requestAccess() }
