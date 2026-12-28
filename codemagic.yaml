@@ -8,7 +8,7 @@ workflows:
       cocoapods: default
     scripts:
       - name: Generate app icon and logo
-        script: ./scripts/generate-icons.sh
+        script: bash ./scripts/generate-icons.sh
       - name: Install XcodeGen
         script: brew install xcodegen
       - name: Generate Xcode project
