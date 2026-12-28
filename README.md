@@ -27,14 +27,18 @@ runner for both the iOS Simulator and a real iPhone (arm64, unsigned)
 and uploads the `.app` bundles. The unsigned device build can be
 sideloaded onto a real iPhone (e.g. AltStore / Sideloadly).
 
-## Licence note
+## Licence
+
+**EVP Media for iPhone is free software under the GNU General Public
+License v3.0 (GPL-3.0)** — see [`LICENSE`](LICENSE). Copyright © 2026
+Mohammad Arafat. (This iOS app is a separate repository from the main
+EVP Media, which is also GPL-3.0 under Mohammad Arafat's copyright.)
 
 The playback engine is [MobileVLCKit](https://code.videolan.org/videolan/VLCKit)
 (libVLC) by VideoLAN and the VLC authors, used unmodified under
 **LGPL-2.1-or-later**. Its source code is available from VideoLAN at
-https://code.videolan.org/videolan/VLCKit. EVP Media's own source code
-is open source; the LGPL does not force it, but we keep it open anyway.
-Credit is also shown in the app under Settings → About EVP Media.
+https://code.videolan.org/videolan/VLCKit. Credit is also shown in the
+app under Settings → About EVP Media.
 
 Icons: [Phosphor Icons](https://phosphoricons.com) (Fill), MIT — see
 `CREDITS.md` and `LICENSE-Phosphor.txt`.
