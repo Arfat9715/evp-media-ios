@@ -1,0 +1,79 @@
+name: iOS Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build for iOS Simulator and device
+    runs-on: macos-26
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          ls /Applications | grep Xcode
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          xcodebuild -version
+
+      - name: Generate app icon and logo
+        run: ./scripts/generate-icons.sh
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Install MobileVLCKit (CocoaPods)
+        run: pod install
+
+      - name: Build (iOS Simulator, no signing)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -workspace EVP.xcworkspace \
+            -scheme EVP \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            build 2>&1 | tee build.log
+
+      - name: Build (real iPhone arm64, no signing)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -workspace EVP.xcworkspace \
+            -scheme EVP \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath DerivedDataDevice \
+            CODE_SIGNING_ALLOWED=NO \
+            build 2>&1 | tee build-device.log
+
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            build.log
+            build-device.log
+
+      - name: Upload simulator app
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: EVP-Simulator-app
+          path: DerivedData/Build/Products/Debug-iphonesimulator/*.app
+
+      - name: Upload device app (unsigned, for sideloading)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: EVP-Device-app-unsigned
+          path: DerivedDataDevice/Build/Products/Debug-iphoneos/*.app
