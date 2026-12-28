@@ -292,7 +292,15 @@ struct LibraryView: View {
                 case .videos:
                     if !urls.isEmpty { Task { await store.importFiles(urls) } }
                 case .folder:
-                    if let url = urls.first { Task { await store.addLinkedFolder(url) } }
+                    if let url = urls.first {
+                        Task {
+                            // A picked file is imported, not
+                            // linked as a fake folder; say so.
+                            if let notice = await store.addLinkedFolder(url) {
+                                showLibraryToast(notice)
+                            }
+                        }
+                    }
                 }
             }
             .ignoresSafeArea()

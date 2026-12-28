@@ -393,14 +393,43 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
 
     // MARK: - Linked folders (one-time pick, then automatic)
 
-    func addLinkedFolder(_ url: URL) async {
+    /// True only for a real directory. The folder picker is
+    /// restricted to [.folder], but Files still let a file be
+    /// picked in the Revyl v9 test, and bookmarking it created
+    /// a bogus 0-video "folder" named after the file — so the
+    /// picked URL is always verified here, never trusted.
+    static func isDirectory(_ url: URL) -> Bool {
+        if let values = try? url.resourceValues(forKeys: [.isDirectoryKey]),
+           let isDirectory = values.isDirectory {
+            return isDirectory
+        }
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: url.path,
+                                              isDirectory: &isDirectory)
+            && isDirectory.boolValue
+    }
+
+    /// Links a picked folder. Returns a toast message when
+    /// the pick was handled some other way (a picked video
+    /// file is imported instead of becoming a fake folder).
+    @discardableResult
+    func addLinkedFolder(_ url: URL) async -> String? {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard Self.isDirectory(url) else {
+            // A file, not a folder: never bookmark it as one.
+            if Self.videoExtensions.contains(url.pathExtension.lowercased()) {
+                await importFiles([url])
+                return "Imported \(url.lastPathComponent) — pick the Downloads folder itself to link it"
+            }
+            errorMessage = "That was a file, not a folder. Pick the Downloads folder itself, and every video inside it will appear automatically."
+            return nil
+        }
         guard let bookmark = try? url.bookmarkData(options: [],
                                                    includingResourceValuesForKeys: nil,
                                                    relativeTo: nil) else {
             errorMessage = "Could not link that folder."
-            return
+            return nil
         }
         var bookmarks = UserDefaults.standard.array(forKey: "evp.folderBookmarks") as? [Data] ?? []
         let normalized = url.standardizedFileURL.resolvingSymlinksInPath().path
@@ -412,6 +441,7 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         }
         resolveLinkedFolders()
         await reload()
+        return nil
     }
 
     /// True once the user has linked their Downloads folder:
@@ -439,16 +469,40 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
 
     private func resolveLinkedFolders() {
         let bookmarks = UserDefaults.standard.array(forKey: "evp.folderBookmarks") as? [Data] ?? []
+        var keptBookmarks: [Data] = []
         for data in bookmarks {
             var stale = false
             guard let url = try? URL(resolvingBookmarkData: data, options: [.withoutUI],
-                                     relativeTo: nil, bookmarkDataIsStale: &stale),
+                                     relativeTo: nil, bookmarkDataIsStale: &stale) else {
+                keptBookmarks.append(data)  // unresolvable now; keep, retry later
+                continue
+            }
+            let scoped = url.startAccessingSecurityScopedResource()
+            // Bogus bookmark from before the file/folder check:
+            // it resolves to a regular file, so it showed as a
+            // 0-video folder named after that file. Drop it for
+            // good. A merely unavailable folder (not a regular
+            // file) keeps its bookmark.
+            let isRegularFile = (try? url.resourceValues(
+                forKeys: [.isRegularFileKey]))?.isRegularFile == true
+            if isRegularFile && !Self.isDirectory(url) {
+                if scoped { url.stopAccessingSecurityScopedResource() }
+                continue
+            }
+            keptBookmarks.append(data)
+            guard Self.isDirectory(url),
                   !linkedFolderURLs.contains(where: {
                       $0.standardizedFileURL.resolvingSymlinksInPath().path
                           == url.standardizedFileURL.resolvingSymlinksInPath().path
-                  }) else { continue }
-            _ = url.startAccessingSecurityScopedResource() // held for app lifetime
+                  }) else {
+                if scoped { url.stopAccessingSecurityScopedResource() }
+                continue
+            }
+            // Security scope held for app lifetime (not stopped).
             linkedFolderURLs.append(url)
+        }
+        if keptBookmarks.count != bookmarks.count {
+            UserDefaults.standard.set(keptBookmarks, forKey: "evp.folderBookmarks")
         }
         linkedFolderNames = Array(NSOrderedSet(array: linkedFolderURLs.map(\.lastPathComponent))) as? [String] ?? []
     }

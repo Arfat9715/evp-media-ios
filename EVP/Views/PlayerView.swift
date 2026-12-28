@@ -136,6 +136,36 @@ struct PlayerView: View {
 
     private var loopMode: LoopMode { LoopMode(rawValue: loopModeRaw) ?? .off }
 
+    /// Bottom glass bar geometry, one source of truth so the
+    /// bar, the Audio/CC/Speed popup, the three-dot card and
+    /// the Info/EQ/Sleep cards can never disagree about where
+    /// the bar's top edge is (they used to: every popup was
+    /// capped 8-16pt too low and slid behind the bar).
+    /// Portrait: 6pt above the safe-area bottom, clear of
+    /// the home indicator. Landscape (user request): the bar
+    /// sits down near the screen's rounded bottom corner
+    /// with just a small 8pt gap below it, like Apple's own
+    /// landscape player — the buttons themselves stay well
+    /// above the home indicator, only the glass reaches low.
+    private static let bottomBarGap: CGFloat = 6
+    private static func bottomBarBottomPadding(landscape: Bool,
+                                               insets: EdgeInsets) -> CGFloat {
+        landscape ? 8 : bottomBarGap + insets.bottom
+    }
+    /// Capsule height: timeline row (44) + spacing + controller
+    /// row (60 compact / 68) + vertical padding (6 / 12 x2).
+    private static func bottomBarHeight(compact: Bool) -> CGFloat {
+        compact ? 118 : 146
+    }
+    /// Distance from the physical bottom edge to the bar's
+    /// top edge.
+    private static func bottomBarTopFromBottom(compact: Bool,
+                                               landscape: Bool,
+                                               insets: EdgeInsets) -> CGFloat {
+        bottomBarBottomPadding(landscape: landscape, insets: insets)
+            + bottomBarHeight(compact: compact)
+    }
+
     init(item: VideoItem, url: URL, queue: [VideoItem], resumeAt: TimeInterval) {
         let resolvedQueue = queue.isEmpty ? [item] : queue
         self.queue = resolvedQueue
@@ -621,22 +651,41 @@ struct PlayerView: View {
             // one set of transport buttons to look for.
             Spacer().allowsHitTesting(false)
 
-            // Landscape + three-dot open: the bottom glass bar
-            // fades/slides away for as long as the menu is open,
-            // so the menu card gets the full height and no row
-            // hides behind the bar. Closing the menu (tap
-            // outside, three-dot again, or picking an item)
-            // brings it straight back. Portrait keeps the bar.
-            bottomCapsule(compact: compact, landscape: landscape, insets: insets, fullSize: fullSize)
-                .padding(.leading, (compact ? 12 : 16) + insets.leading)
-                .padding(.trailing, (compact ? 12 : 16) + insets.trailing)
-                .padding(.bottom, 14 + insets.bottom)
-                .opacity(landscape && showMoreMenu ? 0 : 1)
-                .offset(y: landscape && showMoreMenu ? 24 : 0)
-                .allowsHitTesting(!(landscape && showMoreMenu))
-                .accessibilityHidden(landscape && showMoreMenu)
-                .animation(.spring(response: 0.36, dampingFraction: 0.86),
-                           value: showMoreMenu)
+            // Landscape + three-dot (or Audio/CC/Speed popup)
+            // open: the bottom glass bar goes away for as long
+            // as the card is open, so the card gets the full
+            // height and no row hides behind the bar. Closing
+            // the card brings it straight back. Portrait keeps
+            // the bar. The capsule is REMOVED, not just faded:
+            // opacity 0 on iOS 26 Liquid Glass inside the
+            // GlassEffectContainer still rendered the bar in
+            // the Revyl v9 test. A clear placeholder of the
+            // same height keeps the top bar from jumping.
+            // During a press-hold-drag on Audio/CC/Speed the
+            // bar stays (the finger is on its pill and the
+            // drag must not lose its view); it hides on
+            // release if the popup stays open.
+            let popupOpen = showAudio || showSubtitles || showSpeed
+            let hideBottomBar = landscape
+                && (showMoreMenu || (popupOpen && holdPopupKind == nil))
+            Group {
+                if hideBottomBar {
+                    Color.clear
+                        .frame(height: Self.bottomBarHeight(compact: compact))
+                        .accessibilityHidden(true)
+                        .transition(.opacity)
+                } else {
+                    bottomCapsule(compact: compact, landscape: landscape,
+                                  insets: insets, fullSize: fullSize)
+                        .transition(.opacity.combined(with: .offset(y: 24)))
+                }
+            }
+            .padding(.leading, (compact ? 12 : 16) + insets.leading)
+            .padding(.trailing, (compact ? 12 : 16) + insets.trailing)
+            .padding(.bottom, Self.bottomBarBottomPadding(landscape: landscape,
+                                                           insets: insets))
+            .animation(.spring(response: 0.36, dampingFraction: 0.86),
+                       value: hideBottomBar)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -704,7 +753,10 @@ struct PlayerView: View {
         // reachable without scrolling past the bar. Portrait
         // keeps the bar, so the card still caps above it.
         // Either way the card scrolls inside its cap.
-        let barTopFromBottom = 14 + insets.bottom + (landscape ? 0 : 102)
+        let barTopFromBottom = landscape
+            ? Self.bottomBarBottomPadding(landscape: true, insets: insets)
+            : Self.bottomBarTopFromBottom(compact: compact,
+                                          landscape: false, insets: insets)
         let maxCardHeight = max(150, fullSize.height - top - barTopFromBottom - 8)
         // Estimated content height (8 rows + divider + padding,
         // plus the expanded section when open). The card hugs
@@ -1317,7 +1369,7 @@ struct PlayerView: View {
         // row centre is this far above the button centre, rows
         // are 32pt with 4pt spacing (36pt stride) — the same
         // numbers smallPopup draws with, both orientations.
-        let bottomCenter: CGFloat = compact ? 96 : 114  // popup bottom row centre above button centre, popup just above the glass bar
+        let bottomCenter: CGFloat = compact ? 112 : 130  // popup bottom row centre above button centre, popup capped 8pt above the glass bar's real top edge
         let stride: CGFloat = 36
         let up = -translation.height
         guard count > 0, abs(translation.width) <= 110,
@@ -1450,17 +1502,42 @@ struct PlayerView: View {
         // tracks scroll inside the small popup instead of
         // running off the top of the screen); rows are 32pt
         // with 4pt spacing, matching hold-drag geometry.
-        let bottomPad = 14 + insets.bottom + (compact ? 110 : 138)  // just above the glass bar (102/130 tall + 8 gap), clear of the timeline inside it
+        // Capped 8pt above the glass bar's REAL top edge
+        // (bar is 118/146 tall; the old 110/138 estimate put
+        // the popup's bottom rows behind the bar in landscape,
+        // unreachable). In landscape the bar also hides while
+        // this popup is open (see controls), so nothing can
+        // cover the popup either way.
+        let bottomPad = Self.bottomBarTopFromBottom(compact: compact,
+                                                    landscape: landscape,
+                                                    insets: insets) + 8
         let rowCount = kind.map { holdOptionCount($0) } ?? 1
         let contentHeight = showSubtitleStyle ? (landscape ? 238 : 268)
             : CGFloat(rowCount) * 36 - 4 + 12
         let available = fullSize.height - bottomPad - insets.top - 12
         let popupHeight = min(contentHeight, max(96, available))
-        return VStack{ Spacer().allowsHitTesting(false)
+        return ZStack{
+            // Landscape: the bottom bar (and its pill) hides
+            // while this popup is open, so tap-outside is the
+            // close path, like the three-dot menu. Portrait
+            // keeps the pill visible to toggle closed. The
+            // backdrop never steals an in-progress hold-drag:
+            // that touch already began on the pill.
+            if landscape {
+                Color.black.opacity(0.12)
+                    .frame(width:fullSize.width,height:fullSize.height)
+                    .contentShape(Rectangle())
+                    .onTapGesture { closePopup() }
+                    .transition(.opacity)
+            }
+            VStack{ Spacer().allowsHitTesting(false)
             HStack(spacing:0){
                 Spacer().frame(width:anchorX).allowsHitTesting(false)
                 ScrollViewReader { proxy in
-                    ScrollView(showsIndicators:false) {
+                    // Scroll indicator only when rows are
+                    // actually capped (short landscape), so it
+                    // is obvious more rows are reachable.
+                    ScrollView(showsIndicators:contentHeight > popupHeight) {
                         VStack(alignment:.leading,spacing:4){
                             if showSpeed {
                                 ForEach(Array([Float(0.5),1.0,1.5,2.0].enumerated()),id:\.offset){ index,v in
@@ -1542,6 +1619,7 @@ struct PlayerView: View {
             // growing upward from the tapped button.
             .padding(.bottom,bottomPad)
             .transition(morphTransition(anchor: .bottom, offsetY: 14, scale: 0.55))
+            }
         }
         .frame(width:fullSize.width,height:fullSize.height)
     }
@@ -1628,7 +1706,6 @@ struct PlayerView: View {
         // both orientations, never a separate window: narrow,
         // height-capped (equalizer scrolls inside), anchored
         // top-trailing inside the safe area.
-        let landscape = fullSize.width > fullSize.height
         let cardWidth = min(compact ? 282 : 320,
                             fullSize.width - insets.leading - insets.trailing
                                 - 2 * (compact ? 12 : 16))
@@ -1637,7 +1714,10 @@ struct PlayerView: View {
         // Cap above the bottom glass bar in landscape too, and
         // every sub-panel scrolls inside the cap (info/sleep
         // used to overlap the bar and clip their last rows).
-        let barTopFromBottom = 14 + insets.bottom + (landscape ? 130 : 102)
+        let barTopFromBottom = Self.bottomBarTopFromBottom(
+            compact: compact,
+            landscape: fullSize.width > fullSize.height,
+            insets: insets)
         let available = fullSize.height - top - barTopFromBottom - 8
         let maxHeight = min(max(170, available), compact ? 560 : 340)
         return VStack(alignment: .leading, spacing: 6) {
