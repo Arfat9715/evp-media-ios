@@ -438,6 +438,43 @@ struct SettingsView: View {
                 .foregroundStyle(.white.opacity(0.8))
                 .fixedSize(horizontal: false, vertical: true)
             Divider().overlay(.black.opacity(0.18))
+            // Donation: EVP is free and open source with no income. The
+            // only money asked for is the store publishing fees, so
+            // everyone can install it easily from the official stores.
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    PhIcon(name: "heart", size: 20)
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                        .background(EVPTheme.orange.gradient,
+                                    in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    Text("Help Publish EVP Media")
+                        .font(.headline).foregroundStyle(.white)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Text("EVP Media is completely free and open source (GPL-3.0), with no ads and no income. To publish it on the App Store and the Play Store — so everyone can install it easily — we need donations for the store fees: Apple charges $99 every year, and Google Play charges $25 once. Please donate if you can. Every contribution helps bring EVP Media to everyone.")
+                    .font(.subheadline).foregroundStyle(.white.opacity(0.8))
+                    .fixedSize(horizontal: false, vertical: true)
+                Link(destination: URL(string: "https://www.patreon.com/c/MohammadArafat")!) {
+                    HStack(spacing: 8) {
+                        PhIcon(name: "heart", size: 18)
+                        Text("Donate on Patreon").bold()
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(EVPTheme.orange.gradient,
+                                in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Text("patreon.com/c/MohammadArafat")
+                    .font(.caption).foregroundStyle(.white.opacity(0.55))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Divider().overlay(.black.opacity(0.18))
             Text("Credits & Licences").font(.headline).foregroundStyle(.white)
             Text("• Playback engine: MobileVLCKit (libVLC) by VideoLAN and the VLC authors — LGPL-2.1-or-later. Source: code.videolan.org/videolan/VLCKit\n• Icons: Phosphor Icons — MIT.\n• Built with the help of Muse (পিপ).")
                 .font(.subheadline).foregroundStyle(.white.opacity(0.75))

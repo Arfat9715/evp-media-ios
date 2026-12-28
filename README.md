@@ -1,5 +1,3 @@
-![EVP Media demo](docs/demo.gif)
-
 <div align="center">
 
 <img src="docs/logo.png" alt="EVP Media bucket logo" width="150" />
@@ -259,6 +257,22 @@ project.yml                 XcodeGen project definition
 Podfile                     MobileVLCKit dependency
 codemagic.yaml              Cloud build (simulator + device)
 ```
+
+## ❤️ Help publish EVP Media — donate
+
+EVP Media is **completely free and open source (GPL-3.0)**, with no ads
+and no income. To publish it on the **App Store** and the **Play Store**
+— so everyone can install it easily, with one tap — we need donations
+for the store fees:
+
+- **Apple App Store:** US$99 **every year**
+- **Google Play Store:** US$25 **once**
+
+Please donate if you can. Every contribution helps bring EVP Media to
+everyone.
+
+**[Donate on Patreon →](https://www.patreon.com/c/MohammadArafat)**
+(patreon.com/c/MohammadArafat)
 
 ## Contributing & testing
 
