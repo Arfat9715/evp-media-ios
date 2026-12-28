@@ -41,7 +41,7 @@ struct SettingsView: View {
                 }
                 group {
                     row(icon: "info", tint: EVPTheme.orange, title: tr("About EVP Media", appLanguage),
-                        subtitle: "Version 1.0 · Open source") { aboutDetail }
+                        subtitle: "Version 0.03 · Open source") { aboutDetail }
                 }
                 Text("Playback engine: MobileVLCKit / libVLC by VideoLAN (LGPL-2.1-or-later). Icons: Phosphor (MIT).")
                     .font(.caption)
@@ -428,7 +428,7 @@ struct SettingsView: View {
                 VStack(alignment: .leading) {
                     Text("EVP Media").font(.title3.bold()).foregroundStyle(.white)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("Every Video Player Media · Version 1.0")
+                    Text("Every Video Player Media · Version 0.03")
                         .font(.caption).foregroundStyle(.white.opacity(0.6))
                         .fixedSize(horizontal: false, vertical: true)
                 }
