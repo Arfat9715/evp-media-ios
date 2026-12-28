@@ -1,4 +1,5 @@
 import AVFoundation
+import MediaPlayer
 import SwiftUI
 import UIKit
 
@@ -28,6 +29,7 @@ struct PlayerView: View {
     @State private var showEqualizer = false
     @State private var showSleepTimer = false
     @State private var showShare = false
+    @State private var audioOnly = false
     // Three-dot menu: custom Liquid Glass card that morphs out
     // of its button (matched geometry + spring), instead of the
     // native Menu, whose iOS 26 morph is not guaranteed and
@@ -200,6 +202,21 @@ struct PlayerView: View {
             }
             .frame(width: fullSize.width, height: fullSize.height)
             .clipped()
+            if audioOnly {
+                VStack(spacing: 14) {
+                    PhIcon(name: "speaker-high", size: 54)
+                        .foregroundStyle(EVPTheme.orangeLight)
+                        .padding(26).liquidGlass(cornerRadius: 36, tint: EVPTheme.orange)
+                    Text("Audio Only").font(.title3.bold()).foregroundStyle(.white)
+                    Text(item.title).font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.7))
+                        .lineLimit(2).multilineTextAlignment(.center)
+                }
+                .padding(.horizontal, 40)
+                .frame(width: fullSize.width, height: fullSize.height)
+                .background(Color.black)
+                .allowsHitTesting(false)
+            }
             gestureLayer(size: fullSize, insets: insets)
             if locked {
                 VStack {
@@ -312,6 +329,11 @@ struct PlayerView: View {
                             .tracking(1.4)
                             .foregroundStyle(.white.opacity(0.65))
                     }
+                    // Fixed size for BOTH HUDs: the VOLUME and
+                    // BRIGHTNESS labels have different text widths,
+                    // which made one HUD thicker than the other.
+                    // Same width and height, whichever is swiped.
+                    .frame(width: 92, height: 216)
                     .animation(.spring(response: 0.22, dampingFraction: 0.9),
                                value: indicator.value)
                     .padding(.horizontal, 16).padding(.vertical, 16)
@@ -403,17 +425,22 @@ struct PlayerView: View {
         .statusBarHidden(!controlsVisible || locked)
         .onAppear {
             bindProgress()
+            setupRemoteCommands()
+            updateNowPlaying()
             showControls()
         }
         .onDisappear {
             holdTask?.cancel()
             sleepTask?.cancel()
             sleepTask = nil
+            teardownRemoteCommands()
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             controller.stop()
             setOrientation(.portrait)
         }
         .onChange(of: controller.isPlaying) { _, playing in
             if !playing { showControls() }  // pause/end: controls return, stay
+            updateNowPlaying()
         }
         .onChange(of: controller.videoAspect) { _, aspect in
             autoOrient(aspect: aspect)
@@ -439,6 +466,7 @@ struct PlayerView: View {
                time >= abEnd, controller.isPlaying {
                 controller.seek(to: abStart)
             }
+            updateNowPlaying()
         }
         .onChange(of: scenePhase) { _, phase in
             handleScenePhase(phase)
@@ -462,11 +490,24 @@ struct PlayerView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .frame(minHeight: compact ? EVPMetrics.topButtonCompact : EVPMetrics.topButton)
-                // No black box/pill behind the title at the top
-                // edge: the text floats over the video (shadow
-                // only, for readability on bright frames).
-                .shadow(color: .black.opacity(0.55), radius: 6, y: 2)
+                // Glass blur behind the file name/title, as
+                // before: real Liquid Glass (not a black box),
+                // same height as the top round buttons.
+                .liquidGlass(cornerRadius: (compact ? EVPMetrics.topButtonCompact
+                                                   : EVPMetrics.topButton) / 2)
                 .layoutPriority(0)
+                // Landscape has the extra width, so Audio Only
+                // also gets its own top button there, beside
+                // Rotate/Lock/three-dot. In portrait it stays
+                // inside the three-dot menu only, so the title
+                // keeps its room. Same state either way.
+                if landscape {
+                    GlassCircleButton(icon: "speaker-high", size: compact ? EVPMetrics.topButtonCompact : EVPMetrics.topButton,
+                                  iconSize: compact ? EVPMetrics.topIconCompact : EVPMetrics.topIcon,
+                                  tint: audioOnly ? EVPTheme.orange : nil) { toggleAudioOnly() }
+                        .accessibilityLabel("Audio Only")
+                        .accessibilityAddTraits(audioOnly ? [.isSelected] : [])
+                }
                 // Rotate sits beside Lock, as approved.
                 GlassCircleButton(icon: "arrows-clockwise", size: compact ? EVPMetrics.topButtonCompact : EVPMetrics.topButton,
                               iconSize: compact ? EVPMetrics.topIconCompact : EVPMetrics.topIcon) { toggleOrientation(landscape: landscape) }
@@ -526,6 +567,20 @@ struct PlayerView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    /// One Audio Only toggle shared by the three-dot row
+    /// (portrait + landscape) and the landscape top button,
+    /// so both always show/flip the same state.
+    private func toggleAudioOnly() {
+        audioOnly.toggle()
+        if audioOnly {
+            backgroundAudio = true
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+            try? AVAudioSession.sharedInstance().setActive(true)
+            if !controller.isPlaying { controller.play() }
+        }
+        showToast(audioOnly ? "Audio Only · background play on" : "Audio Only off")
+    }
+
     // MARK: - Three-dot menu (Liquid Glass morph card)
 
     private func toggleMoreMenu() {
@@ -576,7 +631,7 @@ struct PlayerView: View {
         // landscape; if Dynamic Type makes rows taller than the
         // estimate the card simply scrolls a little, so every
         // row stays reachable either way.
-        var estimatedHeight: CGFloat = 8 * 41 + 9 + 16 + 16
+        var estimatedHeight: CGFloat = 9 * 41 + 9 + 16 + 16
         if moreMenuSection == .loop { estimatedHeight += 3 * 40 + 6 }
         if moreMenuSection == .abRepeat {
             estimatedHeight += CGFloat(abStart != nil || abEnd != nil ? 3 : 2) * 40 + 6
@@ -600,6 +655,14 @@ struct PlayerView: View {
                 moreMenuRow(icon: "share", title: tr("Share", appLanguage)) {
                     closeMoreMenu()
                     showShare = true
+                }
+                moreMenuRow(icon: "speaker-high",
+                            title: "Audio Only",
+                            value: audioOnly ? "On" : "Off",
+                            active: audioOnly) {
+                    toggleAudioOnly()
+                    closeMoreMenu()
+                    showControls()
                 }
                 Divider().background(.black.opacity(0.18))
                     .padding(.horizontal, 12).padding(.vertical, 4)
@@ -792,7 +855,7 @@ struct PlayerView: View {
                 .foregroundStyle(.white)
                 .frame(width: compact ? 48 : 54, height: compact ? 48 : 54)
                 .liquidGlass(cornerRadius: compact ? 24 : 27,
-                             tint: EVPTheme.orange.opacity(0.6))
+                             tint: EVPTheme.orange.opacity(0.6), raised: true)
                 .frame(width: compact ? 52 : 58, height: compact ? 52 : 58)
                 .contentShape(Circle())
                 .opacity(enabled ? 1 : 0.35)
@@ -889,7 +952,7 @@ struct PlayerView: View {
                        size: compact ? 28 : 30)
                     .foregroundStyle(.white)
                     .frame(width: compact ? 58 : 64, height: compact ? 58 : 64)
-                    .liquidGlass(cornerRadius: compact ? 29 : 32, tint: EVPTheme.orange)
+                    .liquidGlass(cornerRadius: compact ? 29 : 32, tint: EVPTheme.orange, raised: true)
                     .frame(width: compact ? 60 : 68, height: compact ? 60 : 68)
                     .contentShape(Circle())
             }
@@ -930,10 +993,10 @@ struct PlayerView: View {
                 // Side buttons beside the timeline, one aligned row.
                 GlassCircleButton(icon: videoFill ? "shrink" : "expand",
                                   size: 32, iconSize: EVPMetrics.pillIcon,
-                                  tint: videoFill ? EVPTheme.orange : nil) { toggleFill() }
+                                  tint: videoFill ? EVPTheme.orange : nil, raised: true) { toggleFill() }
                 .accessibilityLabel(videoFill ? "Fit video" : "Fill screen")
                 GlassCircleButton(icon: landscape ? "corners-in" : "corners-out",
-                                  size: 32, iconSize: EVPMetrics.pillIcon) {
+                                  size: 32, iconSize: EVPMetrics.pillIcon, raised: true) {
                     toggleOrientation(landscape: landscape)
                 }
                 .accessibilityLabel("Fullscreen")
@@ -942,6 +1005,13 @@ struct PlayerView: View {
         }
         .padding(.horizontal, EVPMetrics.barPadding).padding(.vertical, compact ? 6 : 12)
         .frame(maxWidth: .infinity)
+        // ONE full glass bar, as before: a single Liquid Glass
+        // border enclosing the whole area from the timeline
+        // down to below the controller line — timeline and
+        // controller sit inside the same glass, not floating
+        // separately over the video. Real glassEffect blur
+        // (ultraThinMaterial fallback), never a black box.
+        .liquidGlass(cornerRadius: EVPMetrics.barRadius)
         // The capsule covers much of the landscape screen, so
         // double-tap / vertical swipe starting on its empty
         // areas must still work (they only lived on the surface
@@ -950,10 +1020,8 @@ struct PlayerView: View {
         // recognizer could cancel/undo bottom-button taps
         // (pause appeared dead in v6). Double-tap seek/toggle
         // lives on the video surface only.
-        // No black box/capsule shape around the bottom edge:
-        // timeline + the one controller line float directly
-        // over the video; only the individual round buttons
-        // carry glass. No elastic drag on the whole area
+        // The glass is the bar above, not a black box: no
+        // opaque fill anywhere. No elastic drag on the whole area
         // either: each button squishes on its own, like
         // individual iPhone controls.
         .allowsHitTesting(true)
@@ -982,7 +1050,7 @@ struct PlayerView: View {
                     .matchedGeometryEffect(id: "evp-popup-\(kind)", in: popupNamespace)
             }
         }
-        .liquidGlass(cornerRadius: compact ? 19 : 22, tint: active ? EVPTheme.orange : nil)
+        .liquidGlass(cornerRadius: compact ? 19 : 22, tint: active ? EVPTheme.orange : nil, raised: true)
         .frame(width: compact ? 44 : 50, height: compact ? 44 : 50)
         .contentShape(Circle())
         .scaleEffect(pressedPopupKind == kind ? 0.94 : 1)
@@ -1066,11 +1134,11 @@ struct PlayerView: View {
     private func updateHoldHighlight(kind: SmallPopup, compact: Bool,
                                      translation: CGSize) {
         let count = holdOptionCount(kind)
-        // Popup sits just above the controller line: its bottom
+        // Popup sits just above the glass bar: its bottom
         // row centre is this far above the button centre, rows
         // are 32pt with 4pt spacing (36pt stride) — the same
         // numbers smallPopup draws with, both orientations.
-        let bottomCenter: CGFloat = compact ? 58 : 62
+        let bottomCenter: CGFloat = compact ? 112 : 130  // popup bottom row centre above button centre, popup now above the glass bar
         let stride: CGFloat = 36
         let up = -translation.height
         guard count > 0, abs(translation.width) <= 110,
@@ -1187,7 +1255,7 @@ struct PlayerView: View {
         // tracks scroll inside the small popup instead of
         // running off the top of the screen); rows are 32pt
         // with 4pt spacing, matching hold-drag geometry.
-        let bottomPad = 14 + insets.bottom + (compact ? 72 : 86)
+        let bottomPad = 14 + insets.bottom + (compact ? 126 : 154)  // just above the glass bar (118/146 tall + 8 gap), clear of the timeline inside it
         let rowCount = kind.map { holdOptionCount($0) } ?? 1
         let contentHeight = showSubtitleStyle ? 252
             : CGFloat(rowCount) * 36 - 4 + 12
@@ -1270,8 +1338,7 @@ struct PlayerView: View {
                 .liquidGlass(cornerRadius:20)
                 Spacer(minLength:0).allowsHitTesting(false)
             }
-            // Attached just above the controller line itself
-            // (screen padding + capsule padding + row height),
+            // Attached just above the glass bar's top border,
             // growing upward from the tapped button.
             .padding(.bottom,bottomPad)
             .transition(.opacity.combined(with:.scale(scale:0.55,anchor:.bottom)).combined(with:.offset(y:14)))
@@ -1570,11 +1637,55 @@ struct PlayerView: View {
     /// video surface stops drawing, and it is refreshed on return.
     /// If the user turned Background Audio off in Settings,
     /// playback pauses instead.
+    // Lock-screen / Control Centre controls + Now Playing.
+    private func setupRemoteCommands() {
+        let center = MPRemoteCommandCenter.shared()
+        let c = controller
+        center.playCommand.removeTarget(nil)
+        center.playCommand.addTarget { _ in c.play(); return .success }
+        center.pauseCommand.removeTarget(nil)
+        center.pauseCommand.addTarget { _ in c.pause(); return .success }
+        center.togglePlayPauseCommand.removeTarget(nil)
+        center.togglePlayPauseCommand.addTarget { _ in c.togglePlay(); return .success }
+        center.skipForwardCommand.preferredIntervals = [10]
+        center.skipForwardCommand.removeTarget(nil)
+        center.skipForwardCommand.addTarget { _ in c.skip(by: 10); return .success }
+        center.skipBackwardCommand.preferredIntervals = [10]
+        center.skipBackwardCommand.removeTarget(nil)
+        center.skipBackwardCommand.addTarget { _ in c.skip(by: -10); return .success }
+        center.changePlaybackPositionCommand.removeTarget(nil)
+        center.changePlaybackPositionCommand.addTarget { event in
+            guard let e = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            c.seek(to: e.positionTime); return .success
+        }
+    }
+    private func teardownRemoteCommands() {
+        let center = MPRemoteCommandCenter.shared()
+        [center.playCommand, center.pauseCommand, center.togglePlayPauseCommand,
+         center.skipForwardCommand, center.skipBackwardCommand,
+         center.changePlaybackPositionCommand].forEach { $0.removeTarget(nil) }
+    }
+    private func updateNowPlaying() {
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: item.title,
+            MPMediaItemPropertyArtist: "EVP Media",
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: controller.currentTime,
+            MPNowPlayingInfoPropertyPlaybackRate: controller.isPlaying ? Double(controller.rate) : 0,
+        ]
+        if controller.totalTime > 0 {
+            info[MPMediaItemPropertyPlaybackDuration] = controller.totalTime
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        MPNowPlayingInfoCenter.default().playbackState = controller.isPlaying ? .playing : .paused
+    }
+
     private func handleScenePhase(_ phase: ScenePhase) {
         switch phase {
         case .background:
-            if backgroundAudio {
+            if backgroundAudio || audioOnly {
+                try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
                 try? AVAudioSession.sharedInstance().setActive(true)
+                updateNowPlaying()
             } else if controller.isPlaying {
                 controller.pause()
             }

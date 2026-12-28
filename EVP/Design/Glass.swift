@@ -123,34 +123,41 @@ extension View {
 struct GlassModifier: ViewModifier {
     var cornerRadius: CGFloat = 24
     var tint: Color? = nil
+    /// Raised control sitting INSIDE another glass surface (the
+    /// bottom bar): slightly brighter fill, stronger specular rim
+    /// and a tighter shadow, so each button stays recognisable as
+    /// its own piece of glass instead of merging flat into the bar.
+    var raised: Bool = false
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if #available(iOS 26.0, *) {
             // True Liquid Glass: NO opaque/black backing — glassEffect itself
             // refracts/blurs what is behind (video, library). Tint via glass.
             content
+                .background { if raised { shape.fill(.white.opacity(0.14)) } }
                 .glassEffect(tint.map { Glass.regular.tint($0.opacity(0.35)) } ?? .regular, in: shape)
                 .overlay(rim)
-                .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
+                .shadow(color: .black.opacity(raised ? 0.30 : 0.18), radius: raised ? 7 : 14, y: raised ? 3 : 6)
         } else {
             // Fallback: real blur material only, faint tint, no black fill.
             content
                 .background { shape.fill(.ultraThinMaterial) }
                 .background { if let tint { shape.fill(tint.opacity(0.18)) } }
+                .background { if raised { shape.fill(.white.opacity(0.14)) } }
                 .overlay(rim)
-                .shadow(color: .black.opacity(0.20), radius: 16, y: 7)
+                .shadow(color: .black.opacity(raised ? 0.32 : 0.20), radius: raised ? 8 : 16, y: raised ? 3 : 7)
         }
     }
     private var rim: some View {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .strokeBorder(LinearGradient(colors: [.white.opacity(0.35), .white.opacity(0.10), .black.opacity(0.08), .white.opacity(0.18)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
+            .strokeBorder(LinearGradient(colors: raised ? [.white.opacity(0.65), .white.opacity(0.22), .black.opacity(0.16), .white.opacity(0.35)] : [.white.opacity(0.35), .white.opacity(0.10), .black.opacity(0.08), .white.opacity(0.18)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: raised ? 1.2 : 1)
             .allowsHitTesting(false)
     }
 }
 
 extension View {
-    func liquidGlass(cornerRadius: CGFloat = 24, tint: Color? = nil) -> some View {
-        modifier(GlassModifier(cornerRadius: cornerRadius, tint: tint))
+    func liquidGlass(cornerRadius: CGFloat = 24, tint: Color? = nil, raised: Bool = false) -> some View {
+        modifier(GlassModifier(cornerRadius: cornerRadius, tint: tint, raised: raised))
     }
 }
 
@@ -172,13 +179,14 @@ struct GlassCircleButton: View {
     var size: CGFloat = 46
     var iconSize: CGFloat = 21
     var tint: Color? = nil
+    var raised: Bool = false
     let action: () -> Void
     var body: some View {
         Button(action: action) {
             PhIcon(name: icon, size: iconSize)
                 .foregroundStyle(.white)
                 .frame(width: size, height: size)
-                .liquidGlass(cornerRadius: size / 2, tint: tint)
+                .liquidGlass(cornerRadius: size / 2, tint: tint, raised: raised)
                 .frame(width: max(size, 44), height: max(size, 44))
                 .contentShape(Circle())
         }
