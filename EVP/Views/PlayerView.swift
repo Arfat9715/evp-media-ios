@@ -477,8 +477,9 @@ struct PlayerView: View {
     }
 
     private func screenshot() async {
-        let ok = await controller.saveScreenshot()
-        showToast(ok ? "Screenshot saved to Photos" : "Could not save screenshot")
+        showControls()
+        showToast(await controller.saveScreenshot())
+        showControls()
     }
 
     private func toggleOrientation(landscape: Bool) {

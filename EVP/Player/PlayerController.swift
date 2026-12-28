@@ -176,26 +176,140 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         player.stop()
     }
 
+    private var isSavingScreenshot = false
+
     /// Screenshot of the current frame, saved to Photos.
-    func saveScreenshot() async -> Bool {
-        let path = NSTemporaryDirectory() + "evp-screenshot-\(UUID().uuidString).png"
-        player.saveVideoSnapshot(at: path, withWidth: 0, andHeight: 0)
-        var image: UIImage?
-        for _ in 0..<20 {
-            if let loaded = UIImage(contentsOfFile: path) { image = loaded; break }
-            try? await Task.sleep(nanoseconds: 150_000_000)
+    /// Returns the toast text to show. Never crashes the app:
+    /// tapping Screenshot used to exit EVP in the simulator, so
+    /// libVLC's snapshot is no longer the first (or only) path —
+    /// see captureFrame(). Every failure degrades to a toast,
+    /// and if Photos is unavailable the PNG is kept in EVP's
+    /// own files (visible in the Files app) instead of lost.
+    func saveScreenshot() async -> String {
+        guard !isSavingScreenshot else { return "Saving screenshot\u{2026}" }
+        isSavingScreenshot = true
+        defer { isSavingScreenshot = false }
+
+        guard let image = await captureFrame() else {
+            return "Could not capture this frame"
         }
-        guard let image else { return false }
-        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-        guard status == .authorized || status == .limited else { return false }
-        do {
-            try await PHPhotoLibrary.shared().performChanges {
-                PHAssetChangeRequest.creationRequestForAsset(from: image)
+
+        var status = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+        if status == .notDetermined {
+            status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        }
+        if status == .authorized || status == .limited {
+            do {
+                try await PHPhotoLibrary.shared().performChanges {
+                    PHAssetChangeRequest.creationRequestForAsset(from: image)
+                }
+                return "Screenshot saved to Photos"
+            } catch {
+                // Fall through to the in-app copy below.
             }
-            return true
-        } catch {
-            return false
         }
+        return saveScreenshotToFiles(image)
+            ? "Saved in EVP files (Photos permission is off)"
+            : "Could not save screenshot"
+    }
+
+    /// Current frame, safest path first:
+    /// 1. AVAssetImageGenerator — exact frame for MP4/MOV/M4V etc.
+    ///    (the formats AVFoundation can read), no libVLC involved.
+    /// 2. libVLC snapshot — needed for MKV/WebM/AVI etc., but only
+    ///    with a live video output and explicit dimensions
+    ///    (the old 0x0 call while the surface was being
+    ///    re-attached is the suspected crash).
+    /// 3. The video surface itself, if it actually drew pixels.
+    private func captureFrame() async -> UIImage? {
+        if let image = await avAssetFrame() { return image }
+        if let image = await vlcSnapshot() { return image }
+        return surfaceSnapshot()
+    }
+
+    private func avAssetFrame() async -> UIImage? {
+        guard url.isFileURL, totalTime > 0 else { return nil }
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 1920, height: 1920)
+        let tolerance = CMTime(seconds: 0.25, preferredTimescale: 600)
+        generator.requestedTimeToleranceBefore = tolerance
+        generator.requestedTimeToleranceAfter = tolerance
+        let time = CMTime(seconds: min(max(currentTime, 0), totalTime),
+                          preferredTimescale: 600)
+        guard let (cgImage, _) = try? await generator.image(at: time) else { return nil }
+        return UIImage(cgImage: cgImage)
+    }
+
+    private func vlcSnapshot() async -> UIImage? {
+        let size = player.videoSize
+        guard player.state == .playing || player.state == .paused,
+              size.width > 0, size.height > 0 else { return nil }
+        // Explicit size, capped: never 0x0, never a huge frame.
+        let scale = min(1, 1920 / max(size.width, size.height))
+        let width = Int32(max(1, (size.width * scale).rounded()))
+        let height = Int32(max(1, (size.height * scale).rounded()))
+        let path = NSTemporaryDirectory() + "evp-screenshot-\(UUID().uuidString).png"
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        player.saveVideoSnapshot(at: path, withWidth: width, andHeight: height)
+        // Snapshot is written asynchronously; wait for a complete,
+        // decodable file (size stable across two checks).
+        var lastSize: Int64 = -1
+        for _ in 0..<20 {
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            let attrs = try? FileManager.default.attributesOfItem(atPath: path)
+            let fileSize = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
+            if fileSize > 0, fileSize == lastSize,
+               let image = UIImage(contentsOfFile: path) {
+                return image
+            }
+            lastSize = fileSize
+        }
+        return nil
+    }
+
+    private func surfaceSnapshot() -> UIImage? {
+        guard let view = surfaceView,
+              view.bounds.width > 0, view.bounds.height > 0 else { return nil }
+        let renderer = UIGraphicsImageRenderer(bounds: view.bounds)
+        let image = renderer.image { _ in
+            view.drawHierarchy(in: view.bounds, afterScreenUpdates: false)
+        }
+        // libVLC draws with OpenGL/Metal, which drawHierarchy
+        // often captures as plain black — don't save that.
+        return isMostlyBlack(image) ? nil : image
+    }
+
+    private func isMostlyBlack(_ image: UIImage) -> Bool {
+        let side = 16
+        var pixels = [UInt8](repeating: 0, count: side * side * 4)
+        guard let cgImage = image.cgImage,
+              let context = CGContext(
+                data: &pixels, width: side, height: side,
+                bitsPerComponent: 8, bytesPerRow: side * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return true }
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: side, height: side))
+        var bright = 0
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            if pixels[i] > 24 || pixels[i + 1] > 24 || pixels[i + 2] > 24 { bright += 1 }
+        }
+        return bright < side * side / 50
+    }
+
+    private func saveScreenshotToFiles(_ image: UIImage) -> Bool {
+        guard let data = image.pngData(),
+              let documents = FileManager.default.urls(
+                for: .documentDirectory, in: .userDomainMask).first
+        else { return false }
+        let folder = documents.appendingPathComponent("Screenshots", isDirectory: true)
+        try? FileManager.default.createDirectory(
+            at: folder, withIntermediateDirectories: true)
+        let stamp = ISO8601DateFormatter().string(from: Date())
+            .replacingOccurrences(of: ":", with: "-")
+        let file = folder.appendingPathComponent("EVP-\(stamp).png")
+        return (try? data.write(to: file, options: .atomic)) != nil
     }
 
     /// Frame thumbnail for the scrub preview. AVAsset handles
