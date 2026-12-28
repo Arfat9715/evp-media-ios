@@ -2152,10 +2152,10 @@ struct PlayerView: View {
             // flip into a seek halfway through. The ratio is
             // forgiving so a slightly diagonal vertical swipe
             // still shows the volume/brightness HUD.
-            if abs(dx) >= abs(dy), abs(dx) > 10 {
-                panMode = .seek
-            } else if abs(dy) > abs(dx), abs(dy) > 10 {
+            if abs(dy) > abs(dx) * 0.7, abs(dy) > 6 {
                 panMode = startFraction < 0.5 ? .brightness : .volume
+            } else if abs(dx) > 6 {
+                panMode = .seek
             } else {
                 return
             }
@@ -2439,15 +2439,15 @@ struct PlayerGestureOverlay: UIViewRepresentable {
             switch recognizer.state {
             case .began:
                 if let view = recognizer.view, view.bounds.width > 0 {
-                    panStartFraction = recognizer.location(in: view).x / view.bounds.width
+                    panStartFraction = (recognizer.location(in: view).x - t.x) / view.bounds.width
                 }
                 parent.onPanBegan()
             case .changed:
-                if max(abs(t.x), abs(t.y)) > 8 {
+                if max(abs(t.x), abs(t.y)) > 4 {
                     parent.onPanChanged(size, panStartFraction)
                 }
             case .ended, .cancelled:
-                if max(abs(t.x), abs(t.y)) > 8 {
+                if max(abs(t.x), abs(t.y)) > 4 {
                     parent.onPanEnded(size)
                 }
             default:

@@ -712,8 +712,15 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         // Index 0 in both lists is libVLC's fake "Disabled" track — skip it.
         let audioNames = (player.audioTrackNames as? [String]) ?? []
         let audioIndexes = (player.audioTrackIndexes as? [NSNumber]) ?? []
-        audioTracks = zip(audioIndexes, audioNames).dropFirst().map {
-            AudioTrackOption(id: $0.0.int32Value, name: $0.1)
+        // Dedupe by track index (libVLC can report the same
+        // single track twice, e.g. two "Stereo" rows); filter
+        // the fake Disabled entry by its -1 index instead of
+        // position, so a real first track is never dropped.
+        var seenAudioIDs = Set<Int32>()
+        audioTracks = zip(audioIndexes, audioNames).compactMap {
+            let id = $0.0.int32Value
+            guard id >= 0, seenAudioIDs.insert(id).inserted else { return nil }
+            return AudioTrackOption(id: id, name: $0.1)
         }
         let currentAudio = player.currentAudioTrackIndex
         if let desiredAudioID, audioTracks.contains(where: { $0.id == desiredAudioID }) {
@@ -730,8 +737,11 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
 
         let subNames = (player.videoSubTitlesNames as? [String]) ?? []
         let subIndexes = (player.videoSubTitlesIndexes as? [NSNumber]) ?? []
-        subtitles = zip(subIndexes, subNames).dropFirst().map {
-            SubtitleOption(id: "\($0.0.int32Value)", index: $0.0.int32Value, name: $0.1)
+        var seenSubIDs = Set<Int32>()
+        subtitles = zip(subIndexes, subNames).compactMap {
+            let id = $0.0.int32Value
+            guard id >= 0, seenSubIDs.insert(id).inserted else { return nil }
+            return SubtitleOption(id: "\(id)", index: id, name: $0.1)
         }
         let currentSub = player.currentVideoSubTitleIndex
         if subtitleChoiceMade {
