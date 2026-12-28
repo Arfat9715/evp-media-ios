@@ -180,6 +180,10 @@ struct LibraryView: View {
     /// Home donation card can be dismissed for good — it must
     /// never annoy. Full text lives in Settings > About.
     @AppStorage("evp.donationCardDismissed") private var donationCardDismissed = false
+    /// One-time startup donation popup (user request): shown
+    /// once per install, any close choice persists forever.
+    @AppStorage("evp.donationPopupShown") private var donationPopupShown = false
+    @State private var showDonationPopup = false
     @FocusState private var searchFocused: Bool
 
     private var filtered: [VideoItem] {
@@ -275,9 +279,20 @@ struct LibraryView: View {
         }
         .animation(EVPAnimation.spring, value: libraryToast)
         .animation(EVPAnimation.spring, value: donationCardDismissed)
+        .overlay {
+            if showDonationPopup { donationPopup }
+        }
+        .animation(EVPAnimation.spring, value: showDonationPopup)
         .navigationTitle("")
         .toolbar(.hidden, for: .navigationBar)
-        .onAppear { Task { await store.reload() } }
+        .onAppear {
+            Task { await store.reload() }
+            if !donationPopupShown {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                    if !donationPopupShown { showDonationPopup = true }
+                }
+            }
+        }
         .onDisappear {
             // Tab switch, folder push or player open: the search
             // keyboard must not stay up over the next screen.
@@ -416,6 +431,66 @@ struct LibraryView: View {
         .padding(14)
         .liquidGlass(cornerRadius: 20)
         .transition(.opacity.combined(with: .scale(scale: 0.96)))
+    }
+
+    /// Small one-time startup popup, styled like the first-open
+    /// permission dialog. Any choice marks it shown forever.
+    private var donationPopup: some View {
+        ZStack {
+            Color.black.opacity(0.45).ignoresSafeArea()
+                .onTapGesture { closeDonationPopup() }
+            VStack(spacing: 12) {
+                PhIcon(name: "heart", size: 22)
+                    .foregroundStyle(.white)
+                    .frame(width: 48, height: 48)
+                    .background(EVPTheme.orange.gradient,
+                                in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                Text("Help publish EVP Media")
+                    .font(.headline).foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                Text("EVP Media is free & open source. Donations help pay the App Store ($99/yr) and Play Store ($25) fees so everyone can install it easily.")
+                    .font(.subheadline).foregroundStyle(.white.opacity(0.75))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                Link(destination: URL(string: "https://www.patreon.com/c/MohammadArafat")!) {
+                    Text("Donate on Patreon")
+                        .font(.subheadline.bold()).foregroundStyle(.white)
+                        .frame(maxWidth: .infinity).padding(.vertical, 11)
+                        .background(EVPTheme.orange.gradient, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .simultaneousGesture(TapGesture().onEnded { closeDonationPopup() })
+                Link(destination: URL(string: "https://nowpayments.io/donation/evpmedia")!) {
+                    Text("Donate with Crypto")
+                        .font(.subheadline.bold()).foregroundStyle(.white)
+                        .frame(maxWidth: .infinity).padding(.vertical, 11)
+                        .background(.white.opacity(0.14), in: Capsule())
+                        .overlay(Capsule().strokeBorder(EVPTheme.orange.opacity(0.65), lineWidth: 1))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .simultaneousGesture(TapGesture().onEnded { closeDonationPopup() })
+                Button { closeDonationPopup() } label: {
+                    Text("Later")
+                        .font(.subheadline.bold())
+                        .foregroundStyle(.white.opacity(0.7))
+                        .frame(maxWidth: .infinity).padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(20)
+            .frame(maxWidth: 320)
+            .liquidGlass(cornerRadius: 26)
+            .padding(.horizontal, 36)
+            .transition(.opacity.combined(with: .scale(scale: 0.92)))
+        }
+    }
+
+    private func closeDonationPopup() {
+        donationPopupShown = true
+        showDonationPopup = false
     }
 
     /// Downloads / Files options sit at the TOP of Library home,
