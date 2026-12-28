@@ -20,6 +20,23 @@ struct PlayerView: View {
     @State private var gestureLabel: String?
     @State private var scrubTime: TimeInterval?
     @State private var hideTask: Task<Void, Never>?
+    @State private var pendingTapTask: Task<Void, Never>?
+    // Pan axis is locked once a swipe starts, and volume/
+    // brightness are computed from their values at swipe start
+    // (cumulative translation re-applied to the live value made
+    // vertical swipes jump straight to 0%/100% and flip to seek).
+    @State private var panMode: PanMode = .undecided
+    @State private var panStartVolume: Float = 1
+    @State private var panStartBrightness: CGFloat = 0.5
+    @State private var indicator: GestureIndicator?
+
+    enum PanMode { case undecided, seek, brightness, volume }
+
+    struct GestureIndicator: Equatable {
+        enum Kind { case volume, brightness }
+        let kind: Kind
+        let value: Double  // 0...1
+    }
 
     @AppStorage("evp.seekStep") private var seekStep = 10.0
     @AppStorage("evp.gesturesEnabled") private var gesturesEnabled = true
@@ -43,7 +60,7 @@ struct PlayerView: View {
             // that can shrink or move the picture on rotate.
             VLCPlayerSurface(controller: controller)
                 .frame(width: geo.size.width, height: geo.size.height)
-            gestureLayer(width: geo.size.width)
+            gestureLayer(size: geo.size)
             if locked {
                 VStack {
                     Spacer()
@@ -65,6 +82,34 @@ struct PlayerView: View {
                     .padding(.horizontal, 18).padding(.vertical, 10)
                     .liquidGlass(cornerRadius: 22)
                     .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            }
+            if let indicator {
+                // Volume/brightness feedback: icon, percent and a
+                // bar, on the side being swiped (brightness left,
+                // volume right), like the system HUD.
+                HStack {
+                    if indicator.kind == .volume { Spacer() }
+                    VStack(spacing: 8) {
+                        PhIcon(name: indicator.kind == .volume ? "speaker-high" : "sun",
+                               size: 26)
+                            .foregroundStyle(.white)
+                        Text("\(Int((indicator.value * 100).rounded()))%")
+                            .font(.headline.bold()).foregroundStyle(.white)
+                            .monospacedDigit()
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(.white.opacity(0.28))
+                            Capsule().fill(EVPTheme.orange)
+                                .frame(width: 96 * min(max(indicator.value, 0), 1))
+                        }
+                        .frame(width: 96, height: 6)
+                    }
+                    .padding(.horizontal, 18).padding(.vertical, 14)
+                    .liquidGlass(cornerRadius: 24)
+                    if indicator.kind == .brightness { Spacer() }
+                }
+                .padding(.horizontal, 28)
+                .allowsHitTesting(false)
+                .transition(.opacity.combined(with: .scale(scale: 0.9)))
             }
             if let toast {
                 VStack {
@@ -125,6 +170,7 @@ struct PlayerView: View {
         }
         .animation(EVPAnimation.spring, value: controlsVisible)
         .animation(EVPAnimation.spring, value: gestureLabel)
+        .animation(EVPAnimation.spring, value: indicator)
         .animation(EVPAnimation.spring, value: toast)
         .sheet(isPresented: $showAudio) { audioSheet }
         .sheet(isPresented: $showSubtitles) { subtitleSheet }
@@ -403,23 +449,65 @@ struct PlayerView: View {
     // Single tap fires immediately; double tap also re-shows controls,
     // so the net result is always visible controls after a double tap.
 
-    private func gestureLayer(width: CGFloat) -> some View {
+    private func gestureLayer(size: CGSize) -> some View {
         PlayerGestureOverlay(
-            onSingleTap: {
-                guard !locked else { return }
+            onSingleTap: { point in
+                // First tap must not be swallowed just showing the
+                // controls: if it lands where play/pause, -10/+10
+                // or unlock sits, that action happens too (after a
+                // beat, so a double tap can cancel it). Anywhere
+                // else it simply toggles the controls.
+                if locked {
+                    if point.y > size.height - 110,
+                       abs(point.x - size.width / 2) < 60 {
+                        locked = false
+                        showControls()
+                    }
+                    return
+                }
                 if controlsVisible {
+                    pendingTapTask?.cancel()
                     hideTask?.cancel()
                     withAnimation(EVPAnimation.spring) { controlsVisible = false }
+                    return
+                }
+                withAnimation(EVPAnimation.spring) { showControls() }
+                let compact = size.width < 560
+                // Centre row sits a little above screen centre
+                // (bottom capsule is taller than the top bar).
+                let center = CGPoint(x: size.width / 2,
+                                     y: size.height / 2 - (compact ? 32 : 24))
+                let skipOffset: CGFloat = compact ? 69 : 86
+                let action: (() -> Void)?
+                if abs(point.x - center.x) < 34, abs(point.y - center.y) < 34 {
+                    action = { controller.togglePlay(); showControls() }
+                } else if abs(point.x - (center.x - skipOffset)) < 30,
+                          abs(point.y - center.y) < 30 {
+                    action = { controller.skip(by: -seekStep); showControls() }
+                } else if abs(point.x - (center.x + skipOffset)) < 30,
+                          abs(point.y - center.y) < 30 {
+                    action = { controller.skip(by: seekStep); showControls() }
                 } else {
-                    withAnimation(EVPAnimation.spring) { showControls() }
+                    action = nil
+                }
+                if let action {
+                    pendingTapTask?.cancel()
+                    pendingTapTask = Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 280_000_000)
+                        if !Task.isCancelled { action() }
+                    }
                 }
             },
-            onDoubleTap: { x in
+            onDoubleTap: { fraction in
+                // Fraction of the gesture view's own width, so
+                // left always means back (a stale/mismatched width
+                // made left double-taps jump +10s).
+                pendingTapTask?.cancel()
                 guard gesturesEnabled, !locked else { return }
-                if x < width / 3 {
+                if fraction < 1.0 / 3.0 {
                     controller.skip(by: -seekStep)
                     flashLabel("-\(Int(seekStep))s")
-                } else if x > width * 2 / 3 {
+                } else if fraction > 2.0 / 3.0 {
                     controller.skip(by: seekStep)
                     flashLabel("+\(Int(seekStep))s")
                 } else {
@@ -427,30 +515,52 @@ struct PlayerView: View {
                 }
                 showControls()
             },
-            onPanChanged: { translation, startX in
+            onPanBegan: {
+                panMode = .undecided
+                panStartVolume = controller.volume
+                panStartBrightness = UIScreen.main.brightness
+            },
+            onPanChanged: { translation, startFraction in
                 guard gesturesEnabled, !locked else { return }
                 let dx = translation.width, dy = translation.height
-                if abs(dx) > abs(dy) * 1.4 {
+                if panMode == .undecided {
+                    // Decide once, then lock: a vertical swipe can
+                    // never flip into a seek halfway through.
+                    if abs(dx) > abs(dy) * 1.4 {
+                        panMode = .seek
+                    } else if abs(dy) > abs(dx) * 1.4 {
+                        panMode = startFraction < 0.5 ? .brightness : .volume
+                    } else {
+                        return
+                    }
+                }
+                switch panMode {
+                case .seek:
                     let delta = Double(dx) / 8
                     flashLabel("\(delta >= 0 ? "+" : "")\(Int(delta))s - \(formatTime(controller.currentTime + delta))")
-                } else if startX < width / 2 {
-                    let brightness = min(max(UIScreen.main.brightness - dy / 600, 0.05), 1)
+                case .brightness:
+                    let brightness = min(max(panStartBrightness - dy / 500, 0.05), 1)
                     UIScreen.main.brightness = brightness
-                    flashLabel("Brightness \(Int(brightness * 100))%")
-                } else {
-                    let volume = min(max(controller.volume - Float(dy) / 400, 0), 1)
+                    indicator = GestureIndicator(kind: .brightness, value: Double(brightness))
+                case .volume:
+                    let volume = min(max(panStartVolume - Float(dy) / 350, 0), 1)
                     controller.setVolume(volume)
-                    flashLabel("Volume \(Int(volume * 100))%")
+                    indicator = GestureIndicator(kind: .volume, value: Double(volume))
+                case .undecided:
+                    break
                 }
             },
             onPanEnded: { translation in
                 guard gesturesEnabled, !locked else { return }
-                if abs(translation.width) > abs(translation.height) * 1.4 {
+                if panMode == .seek {
                     controller.skip(by: Double(translation.width) / 8)
                 }
+                panMode = .undecided
                 gestureLabel = nil
+                indicator = nil
                 showControls()
             })
+        .frame(width: size.width, height: size.height)
     }
 
     // MARK: - Helpers
@@ -466,7 +576,15 @@ struct PlayerView: View {
         }
     }
 
-    private func flashLabel(_ text: String) { gestureLabel = text }
+    @State private var labelTask: Task<Void, Never>?
+    private func flashLabel(_ text: String) {
+        gestureLabel = text
+        labelTask?.cancel()
+        labelTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            if !Task.isCancelled { gestureLabel = nil }
+        }
+    }
 
     private func showToast(_ text: String) {
         toast = text
@@ -614,9 +732,10 @@ struct SeekBar: View {
 
 /// Transparent UIKit gesture surface under the SwiftUI controls.
 struct PlayerGestureOverlay: UIViewRepresentable {
-    var onSingleTap: () -> Void
-    var onDoubleTap: (CGFloat) -> Void
-    var onPanChanged: (CGSize, CGFloat) -> Void
+    var onSingleTap: (CGPoint) -> Void
+    var onDoubleTap: (CGFloat) -> Void  // x as fraction of width
+    var onPanBegan: () -> Void
+    var onPanChanged: (CGSize, CGFloat) -> Void  // start x as fraction
     var onPanEnded: (CGSize) -> Void
 
     func makeUIView(context: Context) -> UIView {
@@ -641,24 +760,28 @@ struct PlayerGestureOverlay: UIViewRepresentable {
 
     final class Coordinator: NSObject {
         var parent: PlayerGestureOverlay
-        private var panStartX: CGFloat = 0
+        private var panStartFraction: CGFloat = 0
         init(parent: PlayerGestureOverlay) { self.parent = parent }
 
         @objc func single(_ recognizer: UITapGestureRecognizer) {
-            parent.onSingleTap()
+            parent.onSingleTap(recognizer.location(in: recognizer.view))
         }
         @objc func double(_ recognizer: UITapGestureRecognizer) {
-            parent.onDoubleTap(recognizer.location(in: recognizer.view).x)
+            guard let view = recognizer.view, view.bounds.width > 0 else { return }
+            parent.onDoubleTap(recognizer.location(in: view).x / view.bounds.width)
         }
         @objc func pan(_ recognizer: UIPanGestureRecognizer) {
             let t = recognizer.translation(in: recognizer.view)
             let size = CGSize(width: t.x, height: t.y)
             switch recognizer.state {
             case .began:
-                panStartX = recognizer.location(in: recognizer.view).x
+                if let view = recognizer.view, view.bounds.width > 0 {
+                    panStartFraction = recognizer.location(in: view).x / view.bounds.width
+                }
+                parent.onPanBegan()
             case .changed:
                 if max(abs(t.x), abs(t.y)) > 24 {
-                    parent.onPanChanged(size, panStartX)
+                    parent.onPanChanged(size, panStartFraction)
                 }
             case .ended, .cancelled:
                 if max(abs(t.x), abs(t.y)) > 24 {

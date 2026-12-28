@@ -39,12 +39,20 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     @Published var volume: Float = 1.0
     @Published var isReady = false
     @Published var videoAspect: CGFloat = 0
+    @Published var hasEnded = false
 
     let player = VLCMediaPlayer()
     private let url: URL
     private let resumeAt: TimeInterval
     private var didStart = false
     private var didApplyPreferences = false
+    private var suppressResume = false
+    private var pendingSeek: TimeInterval?
+    // User's track choices survive replay/restart (fresh media
+    // resets libVLC to its defaults) and track-list refreshes.
+    private var desiredAudioID: Int32?
+    private var desiredSubtitleIndex: Int32?
+    private var subtitleChoiceMade = false
     private var timer: Timer?
     private weak var surfaceView: UIView?
     var onProgress: ((TimeInterval, TimeInterval) -> Void)?
@@ -57,13 +65,31 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         self.resumeAt = resumeAt
         super.init()
         player.delegate = self
+        // Playback speed persists across videos and app launches.
+        let savedRate = UserDefaults.standard.float(forKey: "evp.playbackRate")
+        if savedRate > 0 { rate = savedRate }
+        player.media = makeMedia()
+    }
+
+    private func makeMedia() -> VLCMedia {
         let media = VLCMedia(url: url)
         // Subtitle size from Settings (libVLC freetype relative size).
         let size = UserDefaults.standard.double(forKey: "evp.subtitleSize")
         if size > 0 {
             media.addOption("--freetype-rel-fontsize=\(max(10, min(40, Int(size))))")
         }
-        player.media = media
+        return media
+    }
+
+    private func addSidecarSubtitles() {
+        // External subtitle file sitting next to the video (Downloads).
+        for ext in ["srt", "ass", "ssa", "vtt"] {
+            let sidecar = url.deletingPathExtension().appendingPathExtension(ext)
+            if FileManager.default.fileExists(atPath: sidecar.path) {
+                player.addPlaybackSlave(sidecar, type: .subtitle, enforce: false)
+                break
+            }
+        }
     }
 
     /// Called once the video surface view exists (drawable must be set
@@ -100,14 +126,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         guard !didStart else { return }
         didStart = true
         player.play()
-        // External subtitle file sitting next to the video (Downloads).
-        for ext in ["srt", "ass", "ssa", "vtt"] {
-            let sidecar = url.deletingPathExtension().appendingPathExtension(ext)
-            if FileManager.default.fileExists(atPath: sidecar.path) {
-                player.addPlaybackSlave(sidecar, type: .subtitle, enforce: false)
-                break
-            }
-        }
+        addSidecarSubtitles()
         timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
@@ -115,7 +134,11 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
 
     private func tick() {
         let ms = player.time.intValue
-        if ms >= 0, player.state != .stopped { currentTime = TimeInterval(ms) / 1000 }
+        if player.state == .ended, totalTime > 0 {
+            currentTime = totalTime
+        } else if ms >= 0, player.state != .stopped {
+            currentTime = TimeInterval(ms) / 1000
+        }
         if let length = player.media?.length.intValue, length > 0 {
             totalTime = TimeInterval(length) / 1000
         }
@@ -127,31 +150,64 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         if isPlaying { onProgress?(currentTime, totalTime) }
     }
 
-    func play() { player.play() }
+    func play() {
+        // After the end, libVLC's play() alone leaves a black,
+        // unrecoverable screen: the media must be rebuilt.
+        if hasEnded || player.state == .ended
+            || (didStart && player.state == .stopped) {
+            restart(from: 0)
+        } else {
+            player.play()
+        }
+    }
     func pause() { player.pause() }
     func togglePlay() { isPlaying ? pause() : play() }
 
+    /// Rebuild the media and play again (replay after end, or
+    /// seek/skip-back from the end). Drawable is re-attached so
+    /// the picture comes back instead of staying black; speed,
+    /// volume and the user's audio/subtitle choices re-apply
+    /// when playback starts (see handleStateChange).
+    private func restart(from time: TimeInterval) {
+        hasEnded = false
+        suppressResume = true
+        didApplyPreferences = false
+        pendingSeek = time > 0.5 ? time : nil
+        currentTime = time
+        player.stop()
+        player.media = makeMedia()
+        if let view = surfaceView {
+            player.scaleFactor = 0
+            player.videoAspectRatio = nil
+            player.drawable = nil
+            player.drawable = view
+        }
+        player.play()
+        addSidecarSubtitles()
+    }
+
     func seek(to time: TimeInterval) {
-        let clamped = min(max(time, 0), max(totalTime, 0))
+        // Never seek to the exact end: libVLC drops into .ended
+        // and ignores everything after that.
+        let upper = totalTime > 0 ? max(totalTime - 0.25, 0) : 0
+        let clamped = min(max(time, 0), upper)
         currentTime = clamped
         guard totalTime > 0 else { return }
-        // At the end libVLC ignores position seeks; restart first, then
-        // seek by absolute time (also makes skip-back from the end work).
-        if player.state == .ended || player.state == .stopped {
-            player.play()
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 350_000_000)
-                self.player.time = VLCTime(int: Int32(clamped * 1000))
-            }
+        if hasEnded || player.state == .ended || player.state == .stopped {
+            restart(from: clamped)
         } else {
             player.time = VLCTime(int: Int32(clamped * 1000))
         }
     }
-    func skip(by delta: TimeInterval) { seek(to: currentTime + delta) }
+    func skip(by delta: TimeInterval) {
+        if hasEnded, delta > 0 { return }  // already at the end
+        seek(to: currentTime + delta)
+    }
 
     func setRate(_ newRate: Float) {
         rate = newRate
         player.rate = newRate
+        UserDefaults.standard.set(newRate, forKey: "evp.playbackRate")
     }
 
     func setVolume(_ newVolume: Float) {
@@ -160,11 +216,14 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     }
 
     func selectAudio(_ option: AudioTrackOption) {
+        desiredAudioID = option.id
         player.currentAudioTrackIndex = option.id
         selectedAudioID = option.id
     }
 
     func selectSubtitle(_ option: SubtitleOption?) {
+        subtitleChoiceMade = true
+        desiredSubtitleIndex = option?.index
         player.currentVideoSubTitleIndex = option?.index ?? -1
         selectedSubtitleID = option?.id
     }
@@ -374,20 +433,32 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         switch player.state {
         case .playing:
             isPlaying = true
+            hasEnded = false
             isReady = true
             tick()
             refreshTracks()
             if !didApplyPreferences {
                 didApplyPreferences = true
-                if resumeAt > 5 { seek(to: resumeAt) }
+                if let pendingSeek {
+                    self.pendingSeek = nil
+                    if pendingSeek > 0.5 {
+                        player.time = VLCTime(int: Int32(pendingSeek * 1000))
+                    }
+                } else if !suppressResume, resumeAt > 5 {
+                    seek(to: resumeAt)
+                }
                 applyPreferences()
-                if rate != 1 { player.rate = rate }
                 setVolume(volume)
             }
+            // libVLC resets rate on new media/restart: re-apply
+            // the persisted speed whenever playback (re)starts.
+            if player.rate != rate { player.rate = rate }
         case .paused:
             isPlaying = false
         case .ended:
             isPlaying = false
+            hasEnded = true
+            if totalTime > 0 { currentTime = totalTime }
             onProgress?(totalTime, totalTime)
         case .error:
             isPlaying = false
@@ -407,8 +478,17 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
             AudioTrackOption(id: $0.0.int32Value, name: $0.1)
         }
         let currentAudio = player.currentAudioTrackIndex
-        selectedAudioID = audioTracks.contains { $0.id == currentAudio }
-            ? currentAudio : audioTracks.first?.id
+        if let desiredAudioID, audioTracks.contains(where: { $0.id == desiredAudioID }) {
+            // Keep (and re-apply) the user's dual-audio choice:
+            // a refresh must not silently switch tracks back.
+            selectedAudioID = desiredAudioID
+            if currentAudio != desiredAudioID {
+                player.currentAudioTrackIndex = desiredAudioID
+            }
+        } else {
+            selectedAudioID = audioTracks.contains { $0.id == currentAudio }
+                ? currentAudio : audioTracks.first?.id
+        }
 
         let subNames = (player.videoSubTitlesNames as? [String]) ?? []
         let subIndexes = (player.videoSubTitlesIndexes as? [NSNumber]) ?? []
@@ -416,8 +496,21 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
             SubtitleOption(id: "\($0.0.int32Value)", index: $0.0.int32Value, name: $0.1)
         }
         let currentSub = player.currentVideoSubTitleIndex
-        selectedSubtitleID = subtitles.contains { $0.index == currentSub }
-            ? "\(currentSub)" : nil
+        if subtitleChoiceMade {
+            if let desiredSubtitleIndex,
+               subtitles.contains(where: { $0.index == desiredSubtitleIndex }) {
+                selectedSubtitleID = "\(desiredSubtitleIndex)"
+                if currentSub != desiredSubtitleIndex {
+                    player.currentVideoSubTitleIndex = desiredSubtitleIndex
+                }
+            } else {
+                selectedSubtitleID = nil
+                if currentSub != -1 { player.currentVideoSubTitleIndex = -1 }
+            }
+        } else {
+            selectedSubtitleID = subtitles.contains { $0.index == currentSub }
+                ? "\(currentSub)" : nil
+        }
     }
 
     private func applyPreferences() {
@@ -425,7 +518,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         // Preferred audio language (Settings → Audio): VLC track names
         // usually carry the language, e.g. "English" / "Hindi".
         let preferred = defaults.string(forKey: "evp.preferredAudioLanguage") ?? ""
-        if !preferred.isEmpty {
+        if desiredAudioID == nil, !preferred.isEmpty {
             let wanted = Locale.current.localizedString(forLanguageCode: preferred) ?? preferred
             if let match = audioTracks.first(where: {
                 $0.name.localizedCaseInsensitiveContains(wanted)
@@ -436,7 +529,9 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         }
         // Subtitles on by default (Settings → Subtitles).
         let subtitlesOn = defaults.object(forKey: "evp.subtitlesDefaultOn") as? Bool ?? true
-        if subtitlesOn, selectedSubtitleID == nil, let first = subtitles.first {
+        if subtitleChoiceMade {
+            // Explicit choice already re-applied in refreshTracks.
+        } else if subtitlesOn, selectedSubtitleID == nil, let first = subtitles.first {
             selectSubtitle(first)
         } else if !subtitlesOn {
             selectSubtitle(nil)
