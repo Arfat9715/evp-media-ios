@@ -621,10 +621,22 @@ struct PlayerView: View {
             // one set of transport buttons to look for.
             Spacer().allowsHitTesting(false)
 
+            // Landscape + three-dot open: the bottom glass bar
+            // fades/slides away for as long as the menu is open,
+            // so the menu card gets the full height and no row
+            // hides behind the bar. Closing the menu (tap
+            // outside, three-dot again, or picking an item)
+            // brings it straight back. Portrait keeps the bar.
             bottomCapsule(compact: compact, landscape: landscape, insets: insets, fullSize: fullSize)
                 .padding(.leading, (compact ? 12 : 16) + insets.leading)
                 .padding(.trailing, (compact ? 12 : 16) + insets.trailing)
                 .padding(.bottom, 14 + insets.bottom)
+                .opacity(landscape && showMoreMenu ? 0 : 1)
+                .offset(y: landscape && showMoreMenu ? 24 : 0)
+                .allowsHitTesting(!(landscape && showMoreMenu))
+                .accessibilityHidden(landscape && showMoreMenu)
+                .animation(.spring(response: 0.36, dampingFraction: 0.86),
+                           value: showMoreMenu)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -686,11 +698,13 @@ struct PlayerView: View {
                             fullSize.width - insets.leading - insets.trailing
                                 - 2 * (compact ? 12 : 16))
         let top = insets.top + 10 + max(buttonSize, 44) + 8
-        // Cap ABOVE the bottom glass bar (landscape: the card
-        // used to run over it and the last rows, A-B included,
-        // were unreachable behind/over the bar). The card
-        // scrolls inside this cap, indicator visible.
-        let barTopFromBottom = 14 + insets.bottom + (landscape ? 130 : 102)
+        // Landscape: the bottom glass bar hides while this
+        // menu is open, so the card may use the height down
+        // to the bottom padding — every row (A-B included)
+        // reachable without scrolling past the bar. Portrait
+        // keeps the bar, so the card still caps above it.
+        // Either way the card scrolls inside its cap.
+        let barTopFromBottom = 14 + insets.bottom + (landscape ? 0 : 102)
         let maxCardHeight = max(150, fullSize.height - top - barTopFromBottom - 8)
         // Estimated content height (8 rows + divider + padding,
         // plus the expanded section when open). The card hugs
