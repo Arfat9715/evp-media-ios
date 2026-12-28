@@ -166,6 +166,18 @@ struct LibraryView: View {
                     permissionBanner
                 }
                 searchBar
+                if search.isEmpty { downloadFileOptions }
+                if search.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        SectionHeader(title: tr("Folders", appLanguage))
+                        HStack(spacing: 12) {
+                            ForEach(store.folders.prefix(3)) { folder in
+                                NavigationLink(value: folder) { FolderCard(folder: folder) }
+                                    .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
                 if search.isEmpty, !store.continueWatching.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
                         SectionHeader(title: tr("Continue Watching", appLanguage))
@@ -179,17 +191,6 @@ struct LibraryView: View {
                                     }
                                     .frame(width: 240)
                                 }
-                            }
-                        }
-                    }
-                }
-                if search.isEmpty {
-                    VStack(alignment: .leading, spacing: 12) {
-                        SectionHeader(title: tr("Folders", appLanguage))
-                        HStack(spacing: 12) {
-                            ForEach(store.folders.prefix(3)) { folder in
-                                NavigationLink(value: folder) { FolderCard(folder: folder) }
-                                    .buttonStyle(.plain)
                             }
                         }
                     }
@@ -281,6 +282,37 @@ struct LibraryView: View {
                 Label { Text(tr("Add to Playlist", appLanguage)) }
                     icon: { PhIcon(name: "playlist", size: 18) }
             }
+        }
+    }
+
+    /// Downloads / Files options sit at the TOP of Library home,
+    /// above every video section (user request 2026-12-28).
+    private var downloadFileOptions: some View {
+        HStack(spacing: 12) {
+            Button { presentImport(.folder) } label: {
+                HStack(spacing: 10) {
+                    PhIcon(name: "download-simple", size: 22).foregroundStyle(EVPTheme.orangeLight)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(tr("Downloads", appLanguage)).font(.subheadline.bold()).foregroundStyle(.white)
+                        Text(tr("Add Folder (e.g. Downloads)", appLanguage)).font(.caption2).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                .liquidGlass(cornerRadius: 20)
+            }.buttonStyle(.plain)
+            Button { presentImport(.videos) } label: {
+                HStack(spacing: 10) {
+                    PhIcon(name: "folder", size: 22).foregroundStyle(EVPTheme.orangeLight)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Files").font(.subheadline.bold()).foregroundStyle(.white)
+                        Text(tr("Import Videos", appLanguage)).font(.caption2).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                .liquidGlass(cornerRadius: 20)
+            }.buttonStyle(.plain)
         }
     }
 

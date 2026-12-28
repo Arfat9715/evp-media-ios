@@ -229,7 +229,35 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
 
     func recordProgress(id: String, position: TimeInterval, duration: TimeInterval) {
         guard duration > 0, position >= 0 else { return }
+        // The player reports every 0.5s; writing + encoding the whole
+        // progress map that often is wasted work. Save at most every
+        // ~2 seconds of movement (the final save on close/pause lands
+        // within that window), but always save the finished state.
+        if let existing = progress[id],
+           abs(existing.position - position) < 2,
+           position < duration - 1 {
+            return
+        }
         progress[id] = WatchProgress(position: position, duration: duration, updatedAt: Date())
+    }
+
+    /// Where a reopened video should start: where the user stopped,
+    /// per-video, persisted across launches. Zero (start over) when
+    /// Remember Position is off in Settings, when they barely started
+    /// (first 5s), or when they essentially finished — reopening a
+    /// finished movie must start from the beginning, not at the end.
+    func resumePosition(for item: VideoItem) -> TimeInterval {
+        let defaults = UserDefaults.standard
+        // AppStorage default is true, so a missing key means ON.
+        let remember = defaults.object(forKey: "evp.rememberPosition") == nil
+            || defaults.bool(forKey: "evp.rememberPosition")
+        guard remember, let saved = progress[item.id] else { return 0 }
+        guard saved.position > 5 else { return 0 }
+        if saved.duration > 0,
+           saved.fraction >= 0.95 || saved.duration - saved.position <= 10 {
+            return 0
+        }
+        return saved.position
     }
 
     // MARK: - Resolving a playable URL

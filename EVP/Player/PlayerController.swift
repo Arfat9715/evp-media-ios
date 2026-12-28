@@ -39,6 +39,8 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     @Published var volume: Float = 1.0
     @Published var isReady = false
     @Published var videoAspect: CGFloat = 0
+    /// Native pixel size (Original aspect mode); .zero until known.
+    @Published var videoPixelSize: CGSize = .zero
     @Published var hasEnded = false
     // Equalizer (MobileVLCKit VLCAudioEqualizer), persisted.
     @Published var eqEnabled = false
@@ -171,6 +173,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         selectedSubtitleID = nil
         isReady = false
         videoAspect = 0
+        videoPixelSize = .zero
         hasEnded = false
         didApplyPreferences = false
         suppressResume = false
@@ -218,6 +221,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         if size.width > 0, size.height > 0 {
             let aspect = size.width / size.height
             if abs(aspect - videoAspect) > 0.01 { videoAspect = aspect }
+            if size != videoPixelSize { videoPixelSize = size }
         }
         // Reconcile with engine truth (not while ended/stopped,
         // where optimistic replay state must survive a tick).
@@ -796,7 +800,16 @@ final class VLCSurfaceView: UIView {
             return
         }
         if abs(bounds.width - lastSize.width) > 1 || abs(bounds.height - lastSize.height) > 1 {
+            // Only a real rotation (portrait <-> landscape)
+            // needs the drawable re-attached. A same-orientation
+            // resize — Fullscreen/Fill growing the surface box —
+            // is already handled by stretching the video
+            // subview above; re-attaching there restarted vout
+            // and looked like the video reloading.
+            let wasLandscape = lastSize.width > lastSize.height
+            let isLandscape = bounds.width > bounds.height
             lastSize = bounds.size
+            guard wasLandscape != isLandscape else { return }
             resizeWork?.cancel()
             let work = DispatchWorkItem { [weak self] in self?.onResize?() }
             resizeWork = work

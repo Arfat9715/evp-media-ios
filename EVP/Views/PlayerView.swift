@@ -30,6 +30,45 @@ struct PlayerView: View {
     @State private var showSleepTimer = false
     @State private var showShare = false
     @State private var audioOnly = false
+    // Fullscreen = immersive fill in the CURRENT orientation
+    // (no rotation, no reload); Rotate (top) is the only
+    // button that turns the screen. Entering remembers the
+    // Fill/Fit choice so exiting restores it exactly.
+    @State private var isFullscreen = false
+    @State private var modeBeforeFullscreen: AspectMode = .fit
+
+    /// Fill button cycles every video format/aspect mode,
+    /// one per tap (toast names it): Fit -> Fill/Crop ->
+    /// Stretch -> 16:9 -> 4:3 -> 21:9 -> 1:1 -> Original.
+    enum AspectMode: String, CaseIterable {
+        case fit, fill, stretch, r16x9, r4x3, r21x9, r1x1, original
+        var label: String {
+            switch self {
+            case .fit: return "Fit"
+            case .fill: return "Fill"
+            case .stretch: return "Stretch"
+            case .r16x9: return "16:9"
+            case .r4x3: return "4:3"
+            case .r21x9: return "21:9"
+            case .r1x1: return "1:1"
+            case .original: return "Original"
+            }
+        }
+        /// Forced display aspect for the ratio modes.
+        var ratio: CGFloat? {
+            switch self {
+            case .r16x9: return 16 / 9
+            case .r4x3: return 4 / 3
+            case .r21x9: return 21 / 9
+            case .r1x1: return 1
+            default: return nil
+            }
+        }
+        var next: AspectMode {
+            let all = AspectMode.allCases
+            return all[(all.firstIndex(of: self)! + 1) % all.count]
+        }
+    }
     // Three-dot menu: custom Liquid Glass card that morphs out
     // of its button (matched geometry + spring), instead of the
     // native Menu, whose iOS 26 morph is not guaranteed and
@@ -83,9 +122,10 @@ struct PlayerView: View {
     @AppStorage("evp.seekStep") private var seekStep = 10.0
     @AppStorage("evp.gesturesEnabled") private var gesturesEnabled = true
     @AppStorage("evp.rememberPosition") private var rememberPosition = true
-    // Fill = picture crops to cover the whole screen; Fit = whole
-    // video visible with black bars. Persisted across videos/launches.
-    @AppStorage("evp.videoFill") private var videoFill = false
+    // Aspect mode (Fill button cycles it). Persisted across
+    // videos/launches.
+    @AppStorage("evp.aspectMode") private var aspectModeRaw = AspectMode.fit.rawValue
+    private var aspectMode: AspectMode { AspectMode(rawValue: aspectModeRaw) ?? .fit }
     @AppStorage("evp.loopMode") private var loopModeRaw = LoopMode.off.rawValue
     @AppStorage("evp.backgroundAudio") private var backgroundAudio = true
     @AppStorage("evp.appLanguage") private var appLanguage = "en"
@@ -126,7 +166,7 @@ struct PlayerView: View {
             do {
                 let nextURL = try await store.playableURL(for: next)
                 controller.load(url: nextURL,
-                                resumeAt: store.progress[next.id]?.position ?? 0)
+                                resumeAt: store.resumePosition(for: next))
                 item = next
                 url = nextURL
                 queueIndex = target
@@ -199,6 +239,13 @@ struct PlayerView: View {
                 VLCPlayerSurface(controller: controller)
                     .frame(width: surfaceSize(fullSize).width,
                            height: surfaceSize(fullSize).height)
+                    // Stretch / ratio / Original modes reshape the
+                    // rendered picture itself (non-uniform scale of
+                    // the surface); Fit/Fill keep scale 1. No media
+                    // reload, playback position untouched.
+                    .scaleEffect(x: surfaceScale(fullSize).width,
+                                 y: surfaceScale(fullSize).height)
+                    .animation(EVPAnimation.spring, value: aspectModeRaw)
             }
             .frame(width: fullSize.width, height: fullSize.height)
             .clipped()
@@ -399,7 +446,7 @@ struct PlayerView: View {
                     Button("Close") { dismiss() }
                         .font(.headline).foregroundStyle(.white)
                         .padding(.horizontal, 22).padding(.vertical, 10)
-                        .liquidGlass(cornerRadius: 22, tint: EVPTheme.orange)
+                        .liquidGlass(cornerRadius: 22, tint: EVPTheme.orange, interactive: true)
                 }
                 .padding(28)
                 .frame(maxWidth: 420)
@@ -410,6 +457,11 @@ struct PlayerView: View {
             }
         }
         .frame(width: fullSize.width, height: fullSize.height)
+        // iOS 26: one GlassEffectContainer for the whole player,
+        // so the three-dot / Audio / CC / Speed buttons morph
+        // into their options cards with Apple's own glass morph
+        // (glassEffectID handover). Passthrough on iOS 17-25.
+        .morphGlassContainer()
         // Pin to safe-area origin first: without this SwiftUI
         // centres the oversized stack in the safe rect, and in
         // landscape (notch inset on one side only) the whole
@@ -531,7 +583,10 @@ struct PlayerView: View {
                         .frame(width: compact ? EVPMetrics.topButtonCompact : EVPMetrics.topButton,
                                height: compact ? EVPMetrics.topButtonCompact : EVPMetrics.topButton)
                         .background {
-                            if !showMoreMenu {
+                            // iOS 17-25 morph source; on iOS 26 the
+                            // glassEffectID below does the morph.
+                            if #available(iOS 26.0, *) {
+                            } else if !showMoreMenu {
                                 RoundedRectangle(
                                     cornerRadius: (compact ? EVPMetrics.topButtonCompact
                                                            : EVPMetrics.topButton) / 2,
@@ -541,13 +596,14 @@ struct PlayerView: View {
                                                            in: moreMenuNamespace)
                             }
                         }
-                        .liquidGlass(cornerRadius: (compact ? EVPMetrics.topButtonCompact : EVPMetrics.topButton) / 2)
+                        .liquidGlass(cornerRadius: (compact ? EVPMetrics.topButtonCompact : EVPMetrics.topButton) / 2, interactive: true,
+                                     morphID: showMoreMenu ? nil : "evp-more-menu",
+                                     morphNamespace: moreMenuNamespace)
                         .contentShape(Circle())
                 }
-                .buttonStyle(GlassPressStyle())
+                .buttonStyle(GlassPressStyle(interactiveGlass: true))
                 .accessibilityLabel("More options")
                 .accessibilityAddTraits(showMoreMenu ? [.isSelected] : [])
-                .elasticDrag()
             }
             .padding(.leading, (compact ? 12 : 16) + insets.leading)
             .padding(.trailing, (compact ? 12 : 16) + insets.trailing)
@@ -751,17 +807,20 @@ struct PlayerView: View {
         }
         .frame(width: cardWidth, height: cardHeight)
         .background {
-            if showMoreMenu {
+            if #available(iOS 26.0, *) {
+            } else if showMoreMenu {
                 RoundedRectangle(cornerRadius: 26, style: .continuous)
                     .fill(.white.opacity(0.08))
                     .matchedGeometryEffect(id: "evp-more-menu",
                                            in: moreMenuNamespace)
             }
         }
-        .liquidGlass(cornerRadius: 26)
-        .transition(.opacity
-            .combined(with: .scale(scale: 0.82, anchor: .topTrailing))
-            .combined(with: .offset(y: -6)))
+        // Same morph ID the three-dot button just gave up:
+        // Apple's glass morphs the button into this card.
+        .liquidGlass(cornerRadius: 26,
+                     morphID: showMoreMenu ? "evp-more-menu" : nil,
+                     morphNamespace: moreMenuNamespace)
+        .transition(morphTransition(anchor: .topTrailing, offsetY: -6))
         .padding(.top, top)
         .padding(.trailing, (compact ? 12 : 16) + insets.trailing)
         .frame(width: fullSize.width, height: fullSize.height,
@@ -809,7 +868,6 @@ struct PlayerView: View {
             .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(GlassPressStyle())
-        .elasticDrag(maxOffset: 8, stretch: 0.025)
         .accessibilityLabel(value.map { "\(title), \($0)" } ?? title)
     }
 
@@ -841,7 +899,6 @@ struct PlayerView: View {
             .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(GlassPressStyle())
-        .elasticDrag(maxOffset: 8, stretch: 0.025)
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? [.isSelected] : [])
     }
@@ -855,20 +912,19 @@ struct PlayerView: View {
                 .foregroundStyle(.white)
                 .frame(width: compact ? 48 : 54, height: compact ? 48 : 54)
                 .liquidGlass(cornerRadius: compact ? 24 : 27,
-                             tint: EVPTheme.orange.opacity(0.6), raised: true)
+                             tint: EVPTheme.orange.opacity(0.6), raised: true, interactive: true)
                 .frame(width: compact ? 52 : 58, height: compact ? 52 : 58)
                 .contentShape(Circle())
                 .opacity(enabled ? 1 : 0.35)
         }
-        .buttonStyle(GlassPressStyle())
+        .buttonStyle(GlassPressStyle(interactiveGlass: true))
         .disabled(!enabled || switching)
         .accessibilityLabel(label)
-        .elasticDrag(maxOffset: 11, enabled: enabled && !switching)
     }
 
     private func surfaceSize(_ screen: CGSize) -> CGSize {
         let aspect = controller.videoAspect
-        guard videoFill, aspect > 0, screen.width > 0, screen.height > 0 else {
+        guard aspectMode == .fill, aspect > 0, screen.width > 0, screen.height > 0 else {
             return screen
         }
         if screen.width / screen.height > aspect {
@@ -877,10 +933,71 @@ struct PlayerView: View {
         return CGSize(width: screen.height * aspect, height: screen.height)
     }
 
+    /// Non-uniform scale that turns the fit-to-screen picture
+    /// into the chosen format. libVLC fits the native aspect
+    /// inside the surface box, so the fitted picture size is
+    /// known; scaling the surface by target/fitted stretches
+    /// the picture to exactly the target shape.
+    private func surfaceScale(_ screen: CGSize) -> CGSize {
+        let aspect = controller.videoAspect
+        guard aspect > 0, screen.width > 0, screen.height > 0 else {
+            return CGSize(width: 1, height: 1)
+        }
+        // Picture size when fitted whole inside the screen.
+        let fitted: CGSize = screen.width / screen.height > aspect
+            ? CGSize(width: screen.height * aspect, height: screen.height)
+            : CGSize(width: screen.width, height: screen.width / aspect)
+        let target: CGSize
+        switch aspectMode {
+        case .fit, .fill:
+            return CGSize(width: 1, height: 1)
+        case .stretch:
+            target = screen
+        case .original:
+            // Native pixel size, never scaled up past the screen.
+            let px = controller.videoPixelSize
+            guard px.width > 0, px.height > 0 else {
+                return CGSize(width: 1, height: 1)
+            }
+            let w = min(fitted.width, px.width)
+            target = CGSize(width: w, height: w / aspect)
+        case .r16x9, .r4x3, .r21x9, .r1x1:
+            let ratio = aspectMode.ratio ?? aspect
+            target = screen.width / screen.height > ratio
+                ? CGSize(width: screen.height * ratio, height: screen.height)
+                : CGSize(width: screen.width, height: screen.width / ratio)
+        }
+        return CGSize(width: target.width / fitted.width,
+                      height: target.height / fitted.height)
+    }
+
+    /// Each tap moves to the next format; toast names it.
     private func toggleFill() {
-        videoFill.toggle()
-        showToast(videoFill ? "Fill screen" : "Fit video")
+        let next = aspectMode.next
+        aspectModeRaw = next.rawValue
+        showToast(next.label)
         showControls()
+    }
+
+    /// Fullscreen fills the whole screen and hides the
+    /// controls, in whatever orientation the phone already
+    /// is — it never rotates (that is the top Rotate button)
+    /// and never reloads the video: same player, same
+    /// position, only the surface box grows. Tap brings the
+    /// controls back; tapping again exits and restores the
+    /// previous Fill/Fit choice.
+    private func toggleFullscreen() {
+        if isFullscreen {
+            isFullscreen = false
+            aspectModeRaw = modeBeforeFullscreen.rawValue
+            showControls()
+        } else {
+            modeBeforeFullscreen = aspectMode
+            isFullscreen = true
+            aspectModeRaw = AspectMode.fill.rawValue
+            hideTask?.cancel()
+            withAnimation(EVPAnimation.spring) { controlsVisible = false }
+        }
     }
 
     /// ONE controller line: the round Audio / CC buttons, then
@@ -952,13 +1069,12 @@ struct PlayerView: View {
                        size: compact ? 28 : 30)
                     .foregroundStyle(.white)
                     .frame(width: compact ? 58 : 64, height: compact ? 58 : 64)
-                    .liquidGlass(cornerRadius: compact ? 29 : 32, tint: EVPTheme.orange, raised: true)
+                    .liquidGlass(cornerRadius: compact ? 29 : 32, tint: EVPTheme.orange, raised: true, interactive: true)
                     .frame(width: compact ? 60 : 68, height: compact ? 60 : 68)
                     .contentShape(Circle())
             }
-            .buttonStyle(GlassPressStyle())
+            .buttonStyle(GlassPressStyle(interactiveGlass: true))
             .accessibilityLabel(controller.isPlaying ? "Pause" : "Play")
-            .elasticDrag(maxOffset: 11)
             queueButton(icon: "skip-forward", enabled: hasNext,
                         label: "Next video", compact: compact) {
                 goNext()
@@ -991,15 +1107,17 @@ struct PlayerView: View {
                     .monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
                     .frame(width: 54, alignment: .trailing)
                 // Side buttons beside the timeline, one aligned row.
-                GlassCircleButton(icon: videoFill ? "shrink" : "expand",
+                GlassCircleButton(icon: aspectMode == .fit ? "expand" : "shrink",
                                   size: 32, iconSize: EVPMetrics.pillIcon,
-                                  tint: videoFill ? EVPTheme.orange : nil, raised: true) { toggleFill() }
-                .accessibilityLabel(videoFill ? "Fit video" : "Fill screen")
-                GlassCircleButton(icon: landscape ? "corners-in" : "corners-out",
-                                  size: 32, iconSize: EVPMetrics.pillIcon, raised: true) {
-                    toggleOrientation(landscape: landscape)
+                                  tint: aspectMode == .fit ? nil : EVPTheme.orange, raised: true) { toggleFill() }
+                .accessibilityLabel("Aspect ratio \(aspectMode.label), tap to change")
+                GlassCircleButton(icon: isFullscreen ? "corners-in" : "corners-out",
+                                  size: 32, iconSize: EVPMetrics.pillIcon,
+                                  tint: isFullscreen ? EVPTheme.orange : nil, raised: true) {
+                    toggleFullscreen()
                 }
-                .accessibilityLabel("Fullscreen")
+                .accessibilityLabel(isFullscreen ? "Exit fullscreen" : "Fullscreen")
+                .accessibilityAddTraits(isFullscreen ? [.isSelected] : [])
             }
             controllerRow(compact: compact, landscape: landscape, insets: insets, fullSize: fullSize)
         }
@@ -1021,9 +1139,9 @@ struct PlayerView: View {
         // (pause appeared dead in v6). Double-tap seek/toggle
         // lives on the video surface only.
         // The glass is the bar above, not a black box: no
-        // opaque fill anywhere. No elastic drag on the whole area
-        // either: each button squishes on its own, like
-        // individual iPhone controls.
+        // opaque fill anywhere. Buttons inside carry interactive
+        // Liquid Glass, so each reacts to touch like Apple's own
+        // glass controls.
         .allowsHitTesting(true)
     }
 
@@ -1042,19 +1160,26 @@ struct PlayerView: View {
         .foregroundStyle(.white)
         .frame(width: compact ? 38 : 44, height: compact ? 38 : 44)
         .background {
-            // Morph source: the popup card grows out of
-            // this pill, exactly like the three-dot menu.
-            if !popupOpen(kind) {
+            // Morph source (iOS 17-25): the popup card grows
+            // out of this pill, exactly like the three-dot menu.
+            // On iOS 26 the glassEffectID below does it natively.
+            if #available(iOS 26.0, *) {
+            } else if !popupOpen(kind) {
                 Circle()
                     .fill(.white.opacity(0.08))
                     .matchedGeometryEffect(id: "evp-popup-\(kind)", in: popupNamespace)
             }
         }
-        .liquidGlass(cornerRadius: compact ? 19 : 22, tint: active ? EVPTheme.orange : nil, raised: true)
+        .liquidGlass(cornerRadius: compact ? 19 : 22, tint: active ? EVPTheme.orange : nil, raised: true, interactive: true,
+                     morphID: popupOpen(kind) ? nil : "evp-popup-\(kind)",
+                     morphNamespace: popupNamespace)
         .frame(width: compact ? 44 : 50, height: compact ? 44 : 50)
         .contentShape(Circle())
-        .scaleEffect(pressedPopupKind == kind ? 0.94 : 1)
-        .opacity(pressedPopupKind == kind ? 0.88 : 1)
+        // Press scale only as the pre-iOS 26 fallback: on iOS 26
+        // the interactive glass itself scales/shimmers under the
+        // finger, and stacking this on top double-squishes.
+        .scaleEffect(pillPressedScale(kind))
+        .opacity(pillPressedOpacity(kind))
         .animation(EVPAnimation.snappy, value: pressedPopupKind == kind)
         // One gesture for tap AND press-hold-swipe-select, so
         // the two can never fight: a quick release is a tap
@@ -1113,10 +1238,15 @@ struct PlayerView: View {
                             : kind == .subtitles ? "Subtitles" : "Audio track")
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { action() }
-        // Elastic squish pauses while hold-dragging, so the
-        // button (and the popup anchored to it) stays put.
-        .elasticDrag(maxOffset: 10, stretch: 0.04,
-                     enabled: holdPopupKind != kind)
+    }
+
+    private func pillPressedScale(_ kind: SmallPopup) -> CGFloat {
+        if #available(iOS 26.0, *) { return 1 }
+        return pressedPopupKind == kind ? 0.94 : 1
+    }
+    private func pillPressedOpacity(_ kind: SmallPopup) -> Double {
+        if #available(iOS 26.0, *) { return 1 }
+        return pressedPopupKind == kind ? 0.88 : 1
     }
 
     /// Rows in a hold popup, top-to-bottom as drawn (including
@@ -1224,13 +1354,26 @@ struct PlayerView: View {
         withAnimation(.spring(response:0.36,dampingFraction:0.86)) { showAudio=false; showSubtitles=false; showSpeed=false; showSubtitleStyle=false }
         showControls()
     }
+    /// Card transition: on iOS 26 the glass itself morphs
+    /// (glassEffectID), so only the content fades — a scale
+    /// transform on top would fight the morph. On iOS 17-25
+    /// the old scale/offset grow-from-button transition stays.
+    private func morphTransition(anchor: UnitPoint, offsetY: CGFloat,
+                                 scale: CGFloat = 0.82) -> AnyTransition {
+        if #available(iOS 26.0, *) {
+            return .opacity
+        }
+        return .opacity
+            .combined(with: .scale(scale: scale, anchor: anchor))
+            .combined(with: .offset(y: offsetY))
+    }
     private func popupRow(_ label:String, selected:Bool, highlighted:Bool=false, action:@escaping()->Void)->some View{
         Button(action:action){ HStack(spacing:6){ Text(label).font(.footnote.bold()).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8); Spacer(minLength:4); if selected{ PhIcon(name:"check",size:14).foregroundStyle(EVPTheme.orangeLight)} }
         .padding(.horizontal,10).frame(height:32)
         .background(highlighted ? EVPTheme.orange.opacity(0.60) : selected ? EVPTheme.orange.opacity(0.28) : .white.opacity(0.06), in:RoundedRectangle(cornerRadius:12,style:.continuous))
         .scaleEffect(highlighted ? 1.04 : 1)
         .animation(EVPAnimation.snappy, value: highlighted)
-        .contentShape(RoundedRectangle(cornerRadius:12,style:.continuous)) }.buttonStyle(GlassPressStyle()).elasticDrag(maxOffset:6,stretch:0.025)
+        .contentShape(RoundedRectangle(cornerRadius:12,style:.continuous)) }.buttonStyle(GlassPressStyle())
     }
     /// Small vertical Liquid Glass popup attached directly
     /// above the exact round button that was tapped (Audio /
@@ -1276,7 +1419,7 @@ struct PlayerView: View {
                                         .scaleEffect(holdHighlight==index && holdPopupKind == .speed ? 1.04 : 1)
                                         .animation(EVPAnimation.snappy, value: holdHighlight)
                                         .contentShape(RoundedRectangle(cornerRadius:12,style:.continuous))
-                                    }.buttonStyle(GlassPressStyle()).elasticDrag(maxOffset:6,stretch:0.04)
+                                    }.buttonStyle(GlassPressStyle())
                                     .id(index)
                                 }
                             } else if showAudio {
@@ -1329,19 +1472,24 @@ struct PlayerView: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius:20,style:.continuous))
                 .background {
-                    if let kind {
+                    if #available(iOS 26.0, *) {
+                    } else if let kind {
                         RoundedRectangle(cornerRadius:20,style:.continuous)
                             .fill(.white.opacity(0.08))
                             .matchedGeometryEffect(id:"evp-popup-\(kind)",in:popupNamespace)
                     }
                 }
-                .liquidGlass(cornerRadius:20)
+                // Same morph ID the tapped pill just gave up, so
+                // Apple's glass morphs pill -> options popup.
+                .liquidGlass(cornerRadius:20,
+                             morphID: kind.map { "evp-popup-\($0)" },
+                             morphNamespace: popupNamespace)
                 Spacer(minLength:0).allowsHitTesting(false)
             }
             // Attached just above the glass bar's top border,
             // growing upward from the tapped button.
             .padding(.bottom,bottomPad)
-            .transition(.opacity.combined(with:.scale(scale:0.55,anchor:.bottom)).combined(with:.offset(y:14)))
+            .transition(morphTransition(anchor: .bottom, offsetY: 14, scale: 0.55))
         }
         .frame(width:fullSize.width,height:fullSize.height)
     }
@@ -1372,7 +1520,6 @@ struct PlayerView: View {
                                 lineWidth: subtitleColor == option.id ? 3 : 1))
                     }
                     .buttonStyle(GlassPressStyle())
-                    .elasticDrag(maxOffset: 8, stretch: 0.05)
                     .accessibilityLabel(option.name)
                 }
                 Spacer()
@@ -1387,10 +1534,9 @@ struct PlayerView: View {
             } label: {
                 Text("Apply Now").font(.headline).foregroundStyle(.white)
                     .frame(maxWidth: .infinity).padding(.vertical, 11)
-                    .liquidGlass(cornerRadius: 18, tint: EVPTheme.orange)
+                    .liquidGlass(cornerRadius: 18, tint: EVPTheme.orange, interactive: true)
             }
-            .buttonStyle(GlassPressStyle())
-            .elasticDrag(maxOffset: 8, stretch: 0.02)
+            .buttonStyle(GlassPressStyle(interactiveGlass: true))
             Text("Style also applies automatically to the next video.")
                 .font(.caption).foregroundStyle(.white.opacity(0.55))
         }
@@ -1460,10 +1606,9 @@ struct PlayerView: View {
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 10)
-            .liquidGlass(cornerRadius: 18, tint: selected ? EVPTheme.orange.opacity(0.5) : nil)
+            .liquidGlass(cornerRadius: 18, tint: selected ? EVPTheme.orange.opacity(0.5) : nil, interactive: true)
         }
-        .buttonStyle(GlassPressStyle())
-        .elasticDrag(maxOffset: 8, stretch: 0.02)
+        .buttonStyle(GlassPressStyle(interactiveGlass: true))
     }
 
     // MARK: - Equalizer & sleep timer sheets
@@ -1495,9 +1640,8 @@ struct PlayerView: View {
                             .liquidGlass(cornerRadius: 18,
                                          tint: controller.eqEnabled
                                              && controller.eqPresetName == name
-                                             ? EVPTheme.orange : nil)
-                            .buttonStyle(GlassPressStyle())
-                            .elasticDrag(maxOffset: 8, stretch: 0.04)
+                                             ? EVPTheme.orange : nil, interactive: true)
+                            .buttonStyle(GlassPressStyle(interactiveGlass: true))
                     }
                 }
                 .padding(.vertical, 2)
@@ -1571,10 +1715,9 @@ struct PlayerView: View {
                     Text("Turn Off").foregroundStyle(.red)
                         .frame(maxWidth: .infinity)
                         .padding(.horizontal, 12).padding(.vertical, 10)
-                        .liquidGlass(cornerRadius: 18)
+                        .liquidGlass(cornerRadius: 18, interactive: true)
                 }
-                .buttonStyle(GlassPressStyle())
-                .elasticDrag(maxOffset: 8, stretch: 0.02)
+                .buttonStyle(GlassPressStyle(interactiveGlass: true))
             }
             Text("Playback pauses when the timer ends.")
                 .font(.caption).foregroundStyle(.white.opacity(0.55))
@@ -1816,7 +1959,7 @@ struct PlayerView: View {
             let rightEdge = size.width - (compact ? 12 : 16) - insets.trailing
                 - EVPMetrics.barPadding
             if point.x > rightEdge - 42 {
-                action = { toggleOrientation(landscape: landscape) }
+                action = { toggleFullscreen() }
             } else {
                 action = { toggleFill() }
             }

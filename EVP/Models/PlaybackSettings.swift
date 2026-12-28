@@ -38,7 +38,7 @@ struct SubtitleColorOption: Identifiable {
                             color: Color(red: 1, green: 0.85, blue: 0.1),
                             vlcValue: 0xFFD91A),
         SubtitleColorOption(id: "orange", name: "Orange",
-                            color: EVPTheme.orangeLight, vlcValue: 0xFFA638),
+                            color: Color(red: 1.0, green: 0.65, blue: 0.22), vlcValue: 0xFFA638),
         SubtitleColorOption(id: "green", name: "Green",
                             color: Color(red: 0.35, green: 1, blue: 0.45),
                             vlcValue: 0x59FF73),

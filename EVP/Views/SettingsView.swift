@@ -12,6 +12,7 @@ struct SettingsView: View {
     @AppStorage("evp.loopMode") private var loopModeRaw = LoopMode.off.rawValue
     @AppStorage("evp.backgroundAudio") private var backgroundAudio = true
     @AppStorage("evp.appLanguage") private var appLanguage = "en"
+    @AppStorage("evp.appearanceTheme") private var appearanceTheme = EVPAppearanceTheme.liquidGlassDark.rawValue
     @FocusState private var audioFieldFocused: Bool
     @State private var confirmClearImported = false
     @State private var confirmClearProgress = false
@@ -32,7 +33,7 @@ struct SettingsView: View {
                 }
                 group {
                     row(icon: "palette", tint: .pink, title: tr("Appearance", appLanguage),
-                        subtitle: "Liquid Glass · Dark") { appearanceDetail }
+                        subtitle: (EVPAppearanceTheme(rawValue: appearanceTheme) ?? .liquidGlassDark).name) { appearanceDetail }
                     row(icon: "translate", tint: .green, title: tr("Language", appLanguage),
                         subtitle: AppLanguage(rawValue: appLanguage)?.displayName ?? "English") { languageDetail }
                     row(icon: "hard-drives", tint: .gray, title: tr("Downloads & Storage", appLanguage),
@@ -272,22 +273,60 @@ struct SettingsView: View {
     }
 
     private var appearanceDetail: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 14) {
-                Image("BucketLogo").renderingMode(.original).resizable().scaledToFit().frame(width: 48, height: 48)
-                VStack(alignment: .leading) {
-                    Text("Liquid Glass · Dark").foregroundStyle(.white).bold()
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text("Floating glass controls with orange accents, matching iOS 26.")
-                        .font(.caption).foregroundStyle(.white.opacity(0.6))
-                        .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Choose a design. It changes the whole app — Library, tab bar, Settings and player controls.")
+                .font(.subheadline).foregroundStyle(.white.opacity(0.65))
+                .fixedSize(horizontal: false, vertical: true)
+            ForEach(EVPAppearanceTheme.allCases) { theme in
+                Button {
+                    withAnimation(EVPAnimation.spring) {
+                        appearanceTheme = theme.rawValue
+                    }
+                } label: {
+                    HStack(spacing: 14) {
+                        // Mini preview in the theme's own colours.
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(theme.background)
+                            RadialGradient(colors: [theme.glowA.opacity(0.55), .clear],
+                                           center: .topTrailing, startRadius: 2, endRadius: 52)
+                            RadialGradient(colors: [theme.glowB.opacity(0.45), .clear],
+                                           center: .bottomLeading, startRadius: 2, endRadius: 52)
+                            Capsule().fill(.white.opacity(0.16))
+                                .overlay(Capsule().strokeBorder(.white.opacity(0.45), lineWidth: 1))
+                                .frame(width: 44, height: 16)
+                                .offset(y: 10)
+                            Circle().fill(theme.accent.gradient)
+                                .frame(width: 18, height: 18)
+                                .offset(y: -12)
+                        }
+                        .frame(width: 64, height: 48)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(.white.opacity(0.18), lineWidth: 1))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(theme.name).foregroundStyle(.white).bold()
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(theme.detail).font(.caption)
+                                .foregroundStyle(.white.opacity(0.55))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        if appearanceTheme == theme.rawValue {
+                            PhIcon(name: "check", size: 22)
+                                .foregroundStyle(theme.accentLight)
+                                .fixedSize()
+                        }
+                    }
+                    .padding(14)
+                    .contentShape(Rectangle())
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .buttonStyle(GlassPressStyle())
+                .liquidGlass(cornerRadius: EVPMetrics.cardRadius,
+                             tint: appearanceTheme == theme.rawValue ? theme.accent : nil)
+                .accessibilityLabel(theme.name)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
     }
 
     private var languageDetail: some View {

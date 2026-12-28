@@ -11,6 +11,7 @@ struct RootView: View {
     @State private var prepareError: String?
     @AppStorage("evp.askedPermission") private var askedPermission = false
     @AppStorage("evp.appLanguage") private var appLanguage = "en"
+    @AppStorage("evp.appearanceTheme") private var appearanceTheme = EVPAppearanceTheme.liquidGlassDark.rawValue
 
     private var needsPermissionPrompt: Bool {
         !askedPermission && store.authorization == .notDetermined
@@ -95,7 +96,7 @@ struct RootView: View {
         )) { playable in
             PlayerView(item: playable.request.item, url: playable.url,
                        queue: playable.request.queue,
-                       resumeAt: store.progress[playable.request.item.id]?.position ?? 0)
+                       resumeAt: store.resumePosition(for: playable.request.item))
                 .environmentObject(store)
         }
         .alert("Could not open video", isPresented: Binding(
@@ -125,13 +126,17 @@ struct RootView: View {
         }
     }
 
+    private var theme: EVPAppearanceTheme {
+        EVPAppearanceTheme(rawValue: appearanceTheme) ?? .liquidGlassDark
+    }
+
     private var background: some View {
         ZStack {
             EVPTheme.background.ignoresSafeArea()
-            RadialGradient(colors: [EVPTheme.orange.opacity(0.24), .clear],
+            RadialGradient(colors: [theme.glowA.opacity(theme.glowOpacity), .clear],
                            center: .topTrailing, startRadius: 40, endRadius: 420)
                 .ignoresSafeArea()
-            RadialGradient(colors: [Color.purple.opacity(0.19), .clear],
+            RadialGradient(colors: [theme.glowB.opacity(theme.glowOpacity * 0.8), .clear],
                            center: .bottomLeading, startRadius: 40, endRadius: 460)
                 .ignoresSafeArea()
         }

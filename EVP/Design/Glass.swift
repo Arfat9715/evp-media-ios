@@ -1,10 +1,128 @@
 import SwiftUI
 import UIKit
 
+/// Appearance designs (Settings -> Appearance). Liquid Glass Dark
+/// is the approved default; the others recolour the accent, the
+/// background glow and the glass tint across the whole app
+/// (library, tab bar, settings and player controls).
+enum EVPAppearanceTheme: String, CaseIterable, Identifiable {
+    case liquidGlassDark
+    case oceanGlass
+    case violetGlass
+    case emeraldGlass
+    case roseGlass
+    case goldenGlass
+    case clearGlass
+    case solidDark
+
+    var id: String { rawValue }
+
+    static var current: EVPAppearanceTheme {
+        EVPAppearanceTheme(rawValue: UserDefaults.standard.string(forKey: "evp.appearanceTheme") ?? "")
+            ?? .liquidGlassDark
+    }
+
+    var name: String {
+        switch self {
+        case .liquidGlassDark: return "Liquid Glass Dark"
+        case .oceanGlass: return "Ocean Glass"
+        case .violetGlass: return "Violet Glass"
+        case .emeraldGlass: return "Emerald Glass"
+        case .roseGlass: return "Rose Glass"
+        case .goldenGlass: return "Golden Glass"
+        case .clearGlass: return "Clear Glass"
+        case .solidDark: return "Solid Dark"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .liquidGlassDark: return "Floating glass, orange accents"
+        case .oceanGlass: return "Deep blue glass, cyan accents"
+        case .violetGlass: return "Purple glass, violet accents"
+        case .emeraldGlass: return "Green glass, emerald accents"
+        case .roseGlass: return "Rose glass, pink accents"
+        case .goldenGlass: return "Warm glass, golden accents"
+        case .clearGlass: return "Colourless glass, white accents"
+        case .solidDark: return "Calm dark, minimal glow"
+        }
+    }
+
+    var accent: Color {
+        switch self {
+        case .liquidGlassDark: return Color(red: 1.0, green: 0.48, blue: 0.08)
+        case .oceanGlass: return Color(red: 0.05, green: 0.55, blue: 1.0)
+        case .violetGlass: return Color(red: 0.58, green: 0.30, blue: 1.0)
+        case .emeraldGlass: return Color(red: 0.05, green: 0.78, blue: 0.45)
+        case .roseGlass: return Color(red: 1.0, green: 0.30, blue: 0.55)
+        case .goldenGlass: return Color(red: 1.0, green: 0.72, blue: 0.10)
+        case .clearGlass: return Color(red: 0.92, green: 0.94, blue: 0.98)
+        case .solidDark: return Color(red: 1.0, green: 0.48, blue: 0.08)
+        }
+    }
+
+    var accentLight: Color {
+        switch self {
+        case .liquidGlassDark: return Color(red: 1.0, green: 0.65, blue: 0.22)
+        case .oceanGlass: return Color(red: 0.35, green: 0.85, blue: 1.0)
+        case .violetGlass: return Color(red: 0.80, green: 0.58, blue: 1.0)
+        case .emeraldGlass: return Color(red: 0.40, green: 1.0, blue: 0.70)
+        case .roseGlass: return Color(red: 1.0, green: 0.58, blue: 0.78)
+        case .goldenGlass: return Color(red: 1.0, green: 0.85, blue: 0.40)
+        case .clearGlass: return .white
+        case .solidDark: return Color(red: 1.0, green: 0.65, blue: 0.22)
+        }
+    }
+
+    var background: Color {
+        switch self {
+        case .liquidGlassDark: return Color(red: 0.035, green: 0.03, blue: 0.055)
+        case .oceanGlass: return Color(red: 0.015, green: 0.045, blue: 0.09)
+        case .violetGlass: return Color(red: 0.055, green: 0.025, blue: 0.10)
+        case .emeraldGlass: return Color(red: 0.015, green: 0.07, blue: 0.05)
+        case .roseGlass: return Color(red: 0.09, green: 0.025, blue: 0.05)
+        case .goldenGlass: return Color(red: 0.09, green: 0.06, blue: 0.015)
+        case .clearGlass: return Color(red: 0.04, green: 0.04, blue: 0.045)
+        case .solidDark: return Color(red: 0.02, green: 0.02, blue: 0.025)
+        }
+    }
+
+    /// Background glow colours (top-trailing / bottom-leading).
+    var glowA: Color { accent }
+    var glowB: Color {
+        switch self {
+        case .liquidGlassDark: return .purple
+        case .oceanGlass: return Color(red: 0.0, green: 0.85, blue: 0.85)
+        case .violetGlass: return Color(red: 1.0, green: 0.35, blue: 0.85)
+        case .emeraldGlass: return Color(red: 0.1, green: 0.85, blue: 0.75)
+        case .roseGlass: return Color(red: 0.65, green: 0.30, blue: 1.0)
+        case .goldenGlass: return Color(red: 1.0, green: 0.45, blue: 0.10)
+        case .clearGlass: return Color(red: 0.55, green: 0.60, blue: 0.70)
+        case .solidDark: return Color(red: 0.25, green: 0.25, blue: 0.30)
+        }
+    }
+
+    var glowOpacity: Double { self == .solidDark ? 0.05 : 0.24 }
+
+    /// Tint baked into every glass surface. Nil for the approved
+    /// default, so Liquid Glass Dark looks exactly as before.
+    var glassTint: Color? {
+        switch self {
+        case .liquidGlassDark, .clearGlass: return nil
+        case .solidDark: return Color(red: 0.10, green: 0.10, blue: 0.12)
+        default: return accent
+        }
+    }
+
+    /// Clear Glass uses Apple's clearer glass variant.
+    var usesClearGlass: Bool { self == .clearGlass }
+}
+
 enum EVPTheme {
-    static let orange = Color(red: 1.0, green: 0.48, blue: 0.08)
-    static let orangeLight = Color(red: 1.0, green: 0.65, blue: 0.22)
-    static let background = Color(red: 0.035, green: 0.03, blue: 0.055)
+    /// Accent colour of the chosen appearance (orange by default).
+    static var orange: Color { EVPAppearanceTheme.current.accent }
+    static var orangeLight: Color { EVPAppearanceTheme.current.accentLight }
+    static var background: Color { EVPAppearanceTheme.current.background }
 }
 
 /// One size system for every bar/capsule in the app, so the top bar,
@@ -31,12 +149,23 @@ enum EVPAnimation {
 }
 
 /// Press feedback like native iOS controls: gentle scale, spring back.
+/// When the label already carries iOS 26 *interactive* Liquid Glass
+/// (`interactiveGlass: true`), the system itself does the press
+/// scale/bounce, shimmer and touch illumination, so the custom
+/// scale is skipped there — stacking both double-squishes the
+/// button. On iOS 17-25 (no interactive glass) the custom scale
+/// stays, so press feedback never disappears.
 struct GlassPressStyle: ButtonStyle {
+    var interactiveGlass: Bool = false
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.94 : 1)
-            .opacity(configuration.isPressed ? 0.85 : 1)
-            .animation(EVPAnimation.snappy, value: configuration.isPressed)
+        if interactiveGlass, #available(iOS 26.0, *) {
+            configuration.label
+        } else {
+            configuration.label
+                .scaleEffect(configuration.isPressed ? 0.94 : 1)
+                .opacity(configuration.isPressed ? 0.85 : 1)
+                .animation(EVPAnimation.snappy, value: configuration.isPressed)
+        }
     }
 }
 
@@ -128,6 +257,23 @@ struct GlassModifier: ViewModifier {
     /// and a tighter shadow, so each button stays recognisable as
     /// its own piece of glass instead of merging flat into the bar.
     var raised: Bool = false
+    /// Interactive Liquid Glass (iOS 26): the surface itself reacts
+    /// to touch — press scale/bounce, shimmer, illumination under
+    /// the finger and drag response, like Apple's own glass
+    /// buttons. For tappable controls only; bars, cards, titles
+    /// and popups stay plain glass. No effect on iOS 17-25, where
+    /// the material fallback + GlassPressStyle carry the feedback.
+    var interactive: Bool = false
+    /// Apple morphing options (iOS 26): give the button and the
+    /// options card it opens the SAME morphID in the same
+    /// @Namespace, inside one GlassEffectContainer, and the
+    /// system morphs the glass itself from button into card
+    /// (and back) when the ID hands over — exactly how Apple's
+    /// own glass buttons expand into their options. Only one
+    /// of the pair carries the ID at a time. No effect on
+    /// iOS 17-25, where matchedGeometryEffect does the morph.
+    var morphID: String? = nil
+    var morphNamespace: Namespace.ID? = nil
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if #available(iOS 26.0, *) {
@@ -135,18 +281,37 @@ struct GlassModifier: ViewModifier {
             // refracts/blurs what is behind (video, library). Tint via glass.
             content
                 .background { if raised { shape.fill(.white.opacity(0.14)) } }
-                .glassEffect(tint.map { Glass.regular.tint($0.opacity(0.35)) } ?? .regular, in: shape)
+                .glassEffect(glass, in: shape)
+                .modifier(GlassMorphIDModifier(id: morphID,
+                                               namespace: morphNamespace))
                 .overlay(rim)
                 .shadow(color: .black.opacity(raised ? 0.30 : 0.18), radius: raised ? 7 : 14, y: raised ? 3 : 6)
         } else {
             // Fallback: real blur material only, faint tint, no black fill.
             content
                 .background { shape.fill(.ultraThinMaterial) }
-                .background { if let tint { shape.fill(tint.opacity(0.18)) } }
+                .background {
+                    if let tint { shape.fill(tint.opacity(0.18)) }
+                    else if let themeTint = EVPAppearanceTheme.current.glassTint {
+                        shape.fill(themeTint.opacity(0.14))
+                    }
+                }
                 .background { if raised { shape.fill(.white.opacity(0.14)) } }
                 .overlay(rim)
                 .shadow(color: .black.opacity(raised ? 0.32 : 0.20), radius: raised ? 8 : 16, y: raised ? 3 : 7)
         }
+    }
+    @available(iOS 26.0, *)
+    private var glass: Glass {
+        let theme = EVPAppearanceTheme.current
+        var glass = theme.usesClearGlass ? Glass.clear : Glass.regular
+        if let tint {
+            glass = glass.tint(tint.opacity(0.35))
+        } else if let themeTint = theme.glassTint {
+            glass = glass.tint(themeTint.opacity(0.22))
+        }
+        if interactive { glass = glass.interactive() }
+        return glass
     }
     private var rim: some View {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
@@ -156,8 +321,49 @@ struct GlassModifier: ViewModifier {
 }
 
 extension View {
-    func liquidGlass(cornerRadius: CGFloat = 24, tint: Color? = nil, raised: Bool = false) -> some View {
-        modifier(GlassModifier(cornerRadius: cornerRadius, tint: tint, raised: raised))
+    func liquidGlass(cornerRadius: CGFloat = 24, tint: Color? = nil, raised: Bool = false,
+                     interactive: Bool = false,
+                     morphID: String? = nil,
+                     morphNamespace: Namespace.ID? = nil) -> some View {
+        modifier(GlassModifier(cornerRadius: cornerRadius, tint: tint, raised: raised,
+                               interactive: interactive,
+                               morphID: morphID, morphNamespace: morphNamespace))
+    }
+}
+
+/// Applies glassEffectID when a morph identity is given
+/// (iOS 26 only; a no-op everywhere else).
+struct GlassMorphIDModifier: ViewModifier {
+    var id: String?
+    var namespace: Namespace.ID?
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *), let id, let namespace {
+            content.glassEffectID(id, in: namespace)
+        } else {
+            content
+        }
+    }
+}
+
+/// One GlassEffectContainer around the whole player surface,
+/// so a glass button and the options card it morphs into are
+/// always in the same container (Apple's requirement for the
+/// morph). Spacing is kept tiny so neighbouring controls do
+/// not liquid-merge into each other — only the same-ID pair
+/// morphs. Plain passthrough on iOS 17-25.
+struct MorphGlassContainerModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: 4) { content }
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    func morphGlassContainer() -> some View {
+        modifier(MorphGlassContainerModifier())
     }
 }
 
@@ -186,12 +392,11 @@ struct GlassCircleButton: View {
             PhIcon(name: icon, size: iconSize)
                 .foregroundStyle(.white)
                 .frame(width: size, height: size)
-                .liquidGlass(cornerRadius: size / 2, tint: tint, raised: raised)
+                .liquidGlass(cornerRadius: size / 2, tint: tint, raised: raised, interactive: true)
                 .frame(width: max(size, 44), height: max(size, 44))
                 .contentShape(Circle())
         }
-        .buttonStyle(GlassPressStyle())
-        .elasticDrag()
+        .buttonStyle(GlassPressStyle(interactiveGlass: true))
     }
 }
 
