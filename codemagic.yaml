@@ -1,0 +1,50 @@
+workflows:
+  ios-build:
+    name: EVP Media iOS Build
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Generate app icon and logo
+        script: ./scripts/generate-icons.sh
+      - name: Install XcodeGen
+        script: brew install xcodegen
+      - name: Generate Xcode project
+        script: xcodegen generate
+      - name: Install MobileVLCKit (CocoaPods)
+        script: pod install
+      - name: Build (iOS Simulator, no signing)
+        script: |
+          set -o pipefail
+          xcodebuild \
+            -workspace EVP.xcworkspace \
+            -scheme EVP \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            build 2>&1 | tee build.log
+      - name: Build (real iPhone arm64, no signing)
+        script: |
+          set -o pipefail
+          xcodebuild \
+            -workspace EVP.xcworkspace \
+            -scheme EVP \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath DerivedDataDevice \
+            CODE_SIGNING_ALLOWED=NO \
+            build 2>&1 | tee build-device.log
+      - name: Zip apps and measure size
+        script: |
+          du -sh DerivedData/Build/Products/Debug-iphonesimulator/*.app DerivedDataDevice/Build/Products/Debug-iphoneos/*.app || true
+          mkdir -p artifacts
+          ditto -c -k --keepParent DerivedData/Build/Products/Debug-iphonesimulator/"EVP Media.app" artifacts/EVP-Simulator-app.zip || true
+          ditto -c -k --keepParent DerivedDataDevice/Build/Products/Debug-iphoneos/"EVP Media.app" artifacts/EVP-Device-app-unsigned.zip || true
+          ls -lh artifacts/ build.log build-device.log || true
+    artifacts:
+      - artifacts/*.zip
+      - build.log
+      - build-device.log
