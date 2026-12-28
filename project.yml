@@ -28,7 +28,7 @@ targets:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
-        NSPhotoLibraryUsageDescription: EVP Media shows and plays the videos in your library. Your videos stay on your iPhone.
+        NSPhotoLibraryUsageDescription: EVP Media shows and plays all the videos in your library. Allow Full Access so every video appears automatically. Your videos stay on your iPhone.
         NSPhotoLibraryAddUsageDescription: EVP Media saves video screenshots to your Photos.
         UIBackgroundModes:
           - audio
@@ -36,11 +36,17 @@ targets:
         LSSupportsOpeningDocumentsInPlace: true
         CFBundleDocumentTypes:
           - CFBundleTypeName: Video
+            CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
             LSItemContentTypes:
               - public.movie
               - public.video
               - org.matroska.mkv
+              - com.arafatquest.evp.webm
+              - com.arafatquest.evp.avi
+              - com.arafatquest.evp.wmv
+              - com.arafatquest.evp.flv
+              - com.arafatquest.evp.ts
         UTImportedTypeDeclarations:
           - UTTypeIdentifier: org.matroska.mkv
             UTTypeDescription: Matroska Video
@@ -50,3 +56,43 @@ targets:
             UTTypeTagSpecification:
               public.filename-extension:
                 - mkv
+          - UTTypeIdentifier: com.arafatquest.evp.webm
+            UTTypeDescription: WEBM Video
+            UTTypeConformsTo:
+              - public.movie
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - webm
+          - UTTypeIdentifier: com.arafatquest.evp.avi
+            UTTypeDescription: AVI Video
+            UTTypeConformsTo:
+              - public.movie
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - avi
+          - UTTypeIdentifier: com.arafatquest.evp.wmv
+            UTTypeDescription: WMV Video
+            UTTypeConformsTo:
+              - public.movie
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - wmv
+          - UTTypeIdentifier: com.arafatquest.evp.flv
+            UTTypeDescription: FLV Video
+            UTTypeConformsTo:
+              - public.movie
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - flv
+          - UTTypeIdentifier: com.arafatquest.evp.ts
+            UTTypeDescription: TS Video
+            UTTypeConformsTo:
+              - public.movie
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - ts

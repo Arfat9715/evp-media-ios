@@ -28,6 +28,8 @@ struct RootView: View {
                         default: SettingsView()
                         }
                     }
+                    .id(tab)
+                    .transition(.opacity.combined(with: .scale(scale: 0.99)))
                     VStack {
                         Spacer()
                         tabBar
@@ -48,7 +50,7 @@ struct RootView: View {
                     Text("Preparing video…").foregroundStyle(.white).font(.subheadline.bold())
                 }
                 .padding(24)
-                .liquidGlass(cornerRadius: 24)
+                .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
             }
         }
         .preferredColorScheme(.dark)
@@ -58,6 +60,16 @@ struct RootView: View {
                 await store.reload()
             } else if askedPermission {
                 await store.reload()
+            }
+        }
+        .onOpenURL { url in
+            // Video opened from Files / browser download: copy it into
+            // the Library (so it stays) and play it in EVP.
+            Task {
+                if let item = await store.handleOpenedFile(url) {
+                    tab = 0
+                    playing = item
+                }
             }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -105,10 +117,10 @@ struct RootView: View {
     private var background: some View {
         ZStack {
             EVPTheme.background.ignoresSafeArea()
-            RadialGradient(colors: [EVPTheme.orange.opacity(0.20), .clear],
+            RadialGradient(colors: [EVPTheme.orange.opacity(0.24), .clear],
                            center: .topTrailing, startRadius: 40, endRadius: 420)
                 .ignoresSafeArea()
-            RadialGradient(colors: [Color.purple.opacity(0.16), .clear],
+            RadialGradient(colors: [Color.purple.opacity(0.19), .clear],
                            center: .bottomLeading, startRadius: 40, endRadius: 460)
                 .ignoresSafeArea()
         }
@@ -121,21 +133,21 @@ struct RootView: View {
             tabButton(2, icon: "heart", label: "Favorites")
             tabButton(3, icon: "sun", label: "Settings")
         }
-        .padding(8)
-        .liquidGlass(cornerRadius: 36)
+        .padding(6)
+        .liquidGlass(cornerRadius: 34)
         .padding(.horizontal, 18)
         .padding(.bottom, 10)
     }
 
     private func tabButton(_ index: Int, icon: String, label: String) -> some View {
-        Button { tab = index } label: {
+        Button { withAnimation(EVPAnimation.spring) { tab = index } } label: {
             VStack(spacing: 3) {
-                PhIcon(name: icon, size: 23)
+                PhIcon(name: icon, size: 24)
                 Text(label).font(.caption2.bold())
             }
             .foregroundStyle(tab == index ? .white : .white.opacity(0.55))
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 9)
+            .frame(height: 54)
             .background {
                 if tab == index {
                     Capsule().fill(EVPTheme.orange.gradient)
@@ -143,7 +155,7 @@ struct RootView: View {
                 }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(GlassPressStyle())
     }
 
     /// Small native-style first-open dialog: just Allow / Don't Allow.
@@ -160,7 +172,7 @@ struct RootView: View {
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 22)
                     .padding(.top, 12)
-                Text("Your videos stay on your iPhone. EVP only shows and plays them.")
+                Text("Choose Allow Full Access and every video in your gallery appears in the Library automatically. Your videos stay on your iPhone.")
                     .font(.subheadline)
                     .foregroundStyle(.white.opacity(0.65))
                     .multilineTextAlignment(.center)

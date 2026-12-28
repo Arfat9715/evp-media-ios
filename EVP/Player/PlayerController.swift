@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import MobileVLCKit
 import Photos
@@ -47,6 +48,9 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     private var timer: Timer?
     private weak var surfaceView: UIView?
     var onProgress: ((TimeInterval, TimeInterval) -> Void)?
+    private var thumbnailCache: [Int: UIImage] = [:]
+    private var thumbnailsUnsupported = false
+    private var didPrefetchThumbnails = false
 
     init(url: URL, resumeAt: TimeInterval) {
         self.url = url
@@ -67,6 +71,10 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     func attachSurface(_ view: UIView) {
         surfaceView = view
         guard player.drawable == nil else { return }
+        // Fit the picture to the full-screen surface (never a
+        // fixed/native-size box), keeping the video's own aspect.
+        player.scaleFactor = 0
+        player.videoAspectRatio = nil
         player.drawable = view
         start()
     }
@@ -76,8 +84,16 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     /// bounds; playback position continues.
     func refreshSurface() {
         guard let view = surfaceView, player.drawable != nil else { return }
+        // Stretch first, then restart vout at the new full-screen
+        // bounds in the same pass, so rotate never leaves a
+        // shrunken/switched/black picture behind.
+        view.layoutIfNeeded()
+        player.scaleFactor = 0
+        player.videoAspectRatio = nil
         player.drawable = nil
         player.drawable = view
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
     }
 
     private func start() {
@@ -179,6 +195,43 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
             return true
         } catch {
             return false
+        }
+    }
+
+    /// Frame thumbnail for the scrub preview. AVAsset handles
+    /// MP4/MOV/M4V etc.; MKV and friends return nil and the UI falls
+    /// back to a time-only bubble (never a broken box).
+    func thumbnail(at time: TimeInterval) async -> UIImage? {
+        guard !thumbnailsUnsupported, url.isFileURL, totalTime > 0 else { return nil }
+        let bucket = Int(time / 2)  // one cached frame per 2 seconds
+        if let cached = thumbnailCache[bucket] { return cached }
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 320, height: 320)
+        generator.requestedTimeToleranceBefore = CMTime(seconds: 1, preferredTimescale: 600)
+        generator.requestedTimeToleranceAfter = CMTime(seconds: 1, preferredTimescale: 600)
+        do {
+            let (cgImage, _) = try await generator.image(
+                at: CMTime(seconds: min(max(time, 0), totalTime), preferredTimescale: 600))
+            let image = UIImage(cgImage: cgImage)
+            if thumbnailCache.count > 120 { thumbnailCache.removeAll() }
+            thumbnailCache[bucket] = image
+            return image
+        } catch {
+            thumbnailsUnsupported = true
+            return nil
+        }
+    }
+
+    /// Warm the cache across the timeline so scrubbing feels instant.
+    func prefetchThumbnails() {
+        guard !didPrefetchThumbnails, totalTime > 0 else { return }
+        didPrefetchThumbnails = true
+        Task { @MainActor in
+            for step in 0...10 {
+                if thumbnailsUnsupported { break }
+                _ = await thumbnail(at: totalTime * Double(step) / 10)
+            }
         }
     }
 
@@ -304,7 +357,7 @@ final class VLCSurfaceView: UIView {
             resizeWork?.cancel()
             let work = DispatchWorkItem { [weak self] in self?.onResize?() }
             resizeWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: work)
         }
     }
 }
@@ -314,6 +367,9 @@ struct VLCPlayerSurface: UIViewRepresentable {
     func makeUIView(context: Context) -> VLCSurfaceView {
         let view = VLCSurfaceView()
         view.backgroundColor = .black
+        view.clipsToBounds = true
+        view.contentMode = .scaleAspectFit
+        view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.onFirstLayout = { [weak controller, weak view] in if let view { controller?.attachSurface(view) } }
         view.onResize = { [weak controller] in controller?.refreshSurface() }
         return view

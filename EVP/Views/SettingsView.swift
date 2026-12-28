@@ -69,7 +69,7 @@ struct SettingsView: View {
     private func group<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(spacing: 0) { content() }
             .padding(.vertical, 6)
-            .liquidGlass(cornerRadius: 26)
+            .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
     }
 
     private func row<Destination: View>(icon: String, tint: Color, title: String,
@@ -122,7 +122,7 @@ struct SettingsView: View {
             Toggle("", isOn: value).labelsHidden().tint(EVPTheme.orange)
         }
         .padding(16)
-        .liquidGlass(cornerRadius: 20)
+        .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
     }
 
     // MARK: - Detail pages (every control is wired to real behaviour)
@@ -140,7 +140,7 @@ struct SettingsView: View {
                 .pickerStyle(.segmented)
             }
             .padding(16)
-            .liquidGlass(cornerRadius: 20)
+            .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
         }
     }
 
@@ -155,7 +155,7 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.white.opacity(0.55))
             }
             .padding(16)
-            .liquidGlass(cornerRadius: 20)
+            .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
         }
     }
 
@@ -169,10 +169,10 @@ struct SettingsView: View {
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
                 .padding(14)
-                .liquidGlass(cornerRadius: 16)
+                .liquidGlass(cornerRadius: 20)
         }
         .padding(16)
-        .liquidGlass(cornerRadius: 20)
+        .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
     }
 
     private var gestureDetail: some View {
@@ -195,7 +195,7 @@ struct SettingsView: View {
             }
         }
         .padding(16)
-        .liquidGlass(cornerRadius: 20)
+        .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
     }
 
     private var languageDetail: some View {
@@ -209,7 +209,7 @@ struct SettingsView: View {
                 .font(.caption).foregroundStyle(.white.opacity(0.6))
         }
         .padding(16)
-        .liquidGlass(cornerRadius: 20)
+        .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
     }
 
     private var storageDetail: some View {
@@ -220,17 +220,36 @@ struct SettingsView: View {
                 Text(storageText).foregroundStyle(.white.opacity(0.65))
             }
             .padding(16)
-            .liquidGlass(cornerRadius: 20)
+            .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Linked Folders").foregroundStyle(.white).bold()
+                Text("Add your Downloads folder once from the Library + button. New videos downloaded there then appear in the Library automatically — no picking one by one. iOS does not let any app silently read other apps' downloads, so this one-time folder pick is required.")
+                    .font(.caption).foregroundStyle(.white.opacity(0.6))
+                if store.linkedFolderNames.isEmpty {
+                    Text("No folder linked yet.").foregroundStyle(.white.opacity(0.65))
+                }
+                ForEach(store.linkedFolderNames, id: \.self) { name in
+                    HStack {
+                        Text(name).foregroundStyle(.white)
+                        Spacer()
+                        Button("Remove", role: .destructive) {
+                            Task { await store.removeLinkedFolder(named: name) }
+                        }
+                    }
+                }
+            }
+            .padding(16)
+            .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
             Button(role: .destructive) { confirmClearImported = true } label: {
                 Text("Delete Imported Videos").frame(maxWidth: .infinity)
             }
             .padding(16)
-            .liquidGlass(cornerRadius: 20)
+            .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
             Button(role: .destructive) { confirmClearProgress = true } label: {
                 Text("Clear Watch History").frame(maxWidth: .infinity)
             }
             .padding(16)
-            .liquidGlass(cornerRadius: 20)
+            .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
         }
         .confirmationDialog("Delete all imported videos?", isPresented: $confirmClearImported) {
             Button("Delete", role: .destructive) { Task { await store.clearImported() } }
@@ -260,6 +279,6 @@ struct SettingsView: View {
                 .font(.subheadline).foregroundStyle(.white.opacity(0.75))
         }
         .padding(16)
-        .liquidGlass(cornerRadius: 20)
+        .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
     }
 }

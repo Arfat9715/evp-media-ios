@@ -28,6 +28,14 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     }
 
     private var assetsByID: [String: PHAsset] = [:]
+    /// Folders the user linked once (e.g. the Files Downloads folder).
+    /// iOS gives no silent access to other apps' downloads, so this
+    /// one-time pick + a saved bookmark is the full-access equivalent:
+    /// after that, new videos in the folder appear automatically.
+    @Published var linkedFolderNames: [String] = []
+    private var linkedFolderURLs: [URL] = [] // security scope kept open
+    private var watchers: [DispatchSourceFileSystemObject] = []
+    private var reloadTask: Task<Void, Never>?
 
     override init() {
         super.init()
@@ -45,6 +53,8 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
             object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in await self?.reload() }
         }
+        resolveLinkedFolders()
+        startWatchingDocuments()
     }
 
     deinit { PHPhotoLibrary.shared().unregisterChangeObserver(self) }
@@ -113,14 +123,27 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
             }
         }
 
-        // Imported files (document picker / Files sharing).
-        let imported = importedItems()
-        items.append(contentsOf: imported)
-        folderList.append(VideoFolder(id: "downloads", name: "Downloads",
-                                      count: imported.count, icon: "download-simple", tintName: "blue"))
+        // File videos: app Documents (incl. Inbox from "Open in EVP",
+        // Files sharing, AirDrop) scanned recursively, plus every
+        // user-linked folder such as Downloads.
+        let fileItems = self.fileItems()
+        items.append(contentsOf: fileItems)
+        var ordered: [VideoFolder] = []
+        if let camera = folderList.first(where: { $0.id == "camera-roll" }) { ordered.append(camera) }
+        ordered.append(VideoFolder(id: "downloads", name: "Downloads",
+                                   count: fileItems.count, icon: "download-simple", tintName: "blue"))
+        for folder in linkedFolderURLs {
+            let count = fileItems.filter {
+                if case .external(let path) = $0.source { return path.hasPrefix(folder.path + "/") }
+                return false
+            }.count
+            ordered.append(VideoFolder(id: "linked:\(folder.path)", name: folder.lastPathComponent,
+                                       count: count, icon: "folder", tintName: "blue"))
+        }
+        ordered.append(contentsOf: folderList.filter { $0.id != "camera-roll" })
 
         videos = items
-        folders = folderList
+        folders = ordered
     }
 
     func videos(in folder: VideoFolder) -> [VideoItem] {
@@ -129,6 +152,12 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
             return videos.filter { !$0.isImported }
         case "downloads":
             return videos.filter { $0.isImported }
+        case let id where id.hasPrefix("linked:"):
+            let prefix = String(id.dropFirst("linked:".count)) + "/"
+            return videos.filter {
+                if case .external(let path) = $0.source { return path.hasPrefix(prefix) }
+                return false
+            }
         default:
             guard let collection = PHAssetCollection.fetchAssetCollections(
                 withLocalIdentifiers: [folder.id], options: nil).firstObject else { return [] }
@@ -175,6 +204,9 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         switch item.source {
         case .file(let path):
             return Self.documentsURL.appendingPathComponent(path)
+        case .external(let path):
+            resolveLinkedFolders() // keeps the security scope open for playback
+            return URL(fileURLWithPath: path)
         case .photo(let assetID):
             guard let asset = assetsByID[assetID]
                     ?? PHAsset.fetchAssets(withLocalIdentifiers: [assetID], options: nil).firstObject
@@ -234,46 +266,173 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     }
     static var importedURL: URL { documentsURL.appendingPathComponent("Imported", isDirectory: true) }
 
-    func importFiles(_ urls: [URL]) async {
+    /// Copies picked/opened videos into Documents/Imported so they stay
+    /// in the Library permanently. Returns the first imported item.
+    @discardableResult
+    func importFiles(_ urls: [URL]) async -> VideoItem? {
         try? FileManager.default.createDirectory(at: Self.importedURL, withIntermediateDirectories: true)
-        for url in urls {
+        var firstRelative: String?
+        for url in urls where Self.videoExtensions.contains(url.pathExtension.lowercased()) {
+            if url.path.hasPrefix(Self.documentsURL.path + "/") {
+                firstRelative = firstRelative ?? String(url.path.dropFirst(Self.documentsURL.path.count + 1))
+                continue
+            }
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            try? FileManager.default.startDownloadingUbiquitousItem(at: url)
             var destination = Self.importedURL.appendingPathComponent(url.lastPathComponent)
-            if FileManager.default.fileExists(atPath: destination.path) {
+            var counter = 2
+            while FileManager.default.fileExists(atPath: destination.path) {
                 let base = url.deletingPathExtension().lastPathComponent
-                let ext = url.pathExtension
-                destination = Self.importedURL.appendingPathComponent("\(base)-\(Int(Date().timeIntervalSince1970)).\(ext)")
+                destination = Self.importedURL.appendingPathComponent(
+                    "\(base) (\(counter)).\(url.pathExtension)")
+                counter += 1
             }
             do {
-                try FileManager.default.copyItem(at: url, to: destination)
+                var copyError: NSError?
+                var coordinatorError: NSError?
+                NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinatorError) { readURL in
+                    do { try FileManager.default.copyItem(at: readURL, to: destination) }
+                    catch { copyError = error as NSError }
+                }
+                if let error = copyError ?? coordinatorError { throw error }
+                firstRelative = firstRelative ?? "Imported/\(destination.lastPathComponent)"
             } catch {
                 errorMessage = "Could not import \(url.lastPathComponent)."
             }
         }
         await reload()
+        guard let firstRelative else { return nil }
+        return videos.first { $0.id == "file:\(firstRelative)" }
     }
 
-    private func importedItems() -> [VideoItem] {
-        let fm = FileManager.default
-        let exts: Set<String> = ["mp4", "mov", "mkv", "avi", "webm", "m4v", "ts", "flv", "wmv", "mpg", "mpeg", "3gp"]
-        var found: [URL] = []
-        for dir in [Self.importedURL, Self.documentsURL] {
-            let contents = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.creationDateKey])) ?? []
-            found.append(contentsOf: contents.filter { exts.contains($0.pathExtension.lowercased()) })
+    /// A video opened from Files / a browser download via "Open in EVP
+    /// Media" (or Share) is copied into the Library and returned to play.
+    func handleOpenedFile(_ url: URL) async -> VideoItem? {
+        guard url.isFileURL else { return nil }
+        return await importFiles([url])
+    }
+
+    // MARK: - Linked folders (one-time pick, then automatic)
+
+    func addLinkedFolder(_ url: URL) async {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let bookmark = try? url.bookmarkData(options: [],
+                                                   includingResourceValuesForKeys: nil,
+                                                   relativeTo: nil) else {
+            errorMessage = "Could not link that folder."
+            return
         }
-        return found.map { url in
-            let relative = url.path.replacingOccurrences(of: Self.documentsURL.path + "/", with: "")
-            let created = (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate
-            return VideoItem(
-                id: "file:\(relative)",
-                title: url.deletingPathExtension().lastPathComponent,
-                duration: Self.duration(ofFile: url),
-                source: .file(path: relative),
-                folderName: "Downloads",
-                formatBadge: url.pathExtension.uppercased(),
-                createdAt: created)
-        }.sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
+        var bookmarks = UserDefaults.standard.array(forKey: "evp.folderBookmarks") as? [Data] ?? []
+        if !linkedFolderURLs.contains(where: { $0.path == url.path }) {
+            bookmarks.append(bookmark)
+            UserDefaults.standard.set(bookmarks, forKey: "evp.folderBookmarks")
+        }
+        resolveLinkedFolders()
+        await reload()
+    }
+
+    func removeLinkedFolder(named name: String) async {
+        var bookmarks = UserDefaults.standard.array(forKey: "evp.folderBookmarks") as? [Data] ?? []
+        bookmarks.removeAll { data in
+            var stale = false
+            let url = try? URL(resolvingBookmarkData: data, options: [.withoutUI],
+                               relativeTo: nil, bookmarkDataIsStale: &stale)
+            return url?.lastPathComponent == name
+        }
+        UserDefaults.standard.set(bookmarks, forKey: "evp.folderBookmarks")
+        for url in linkedFolderURLs where url.lastPathComponent == name {
+            url.stopAccessingSecurityScopedResource()
+        }
+        linkedFolderURLs.removeAll { $0.lastPathComponent == name }
+        linkedFolderNames = linkedFolderURLs.map(\.lastPathComponent)
+        await reload()
+    }
+
+    private func resolveLinkedFolders() {
+        let bookmarks = UserDefaults.standard.array(forKey: "evp.folderBookmarks") as? [Data] ?? []
+        for data in bookmarks {
+            var stale = false
+            guard let url = try? URL(resolvingBookmarkData: data, options: [.withoutUI],
+                                     relativeTo: nil, bookmarkDataIsStale: &stale),
+                  !linkedFolderURLs.contains(where: { $0.path == url.path }) else { continue }
+            _ = url.startAccessingSecurityScopedResource() // held for app lifetime
+            linkedFolderURLs.append(url)
+        }
+        linkedFolderNames = linkedFolderURLs.map(\.lastPathComponent)
+    }
+
+    /// Auto-refresh when a file lands in Documents / Imported / Inbox
+    /// while the app is open (Files copy, AirDrop, "Open in EVP").
+    private func startWatchingDocuments() {
+        let inbox = Self.documentsURL.appendingPathComponent("Inbox", isDirectory: true)
+        for dir in [Self.documentsURL, Self.importedURL, inbox] {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let fd = open(dir.path, O_EVTONLY)
+            guard fd >= 0 else { continue }
+            let source = DispatchSource.makeFileSystemObjectSource(
+                fileDescriptor: fd, eventMask: [.write, .delete, .rename, .extend], queue: .main)
+            source.setEventHandler { [weak self] in
+                guard let self else { return }
+                self.reloadTask?.cancel()
+                self.reloadTask = Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 600_000_000)
+                    if !Task.isCancelled { await self.reload() }
+                }
+            }
+            source.setCancelHandler { close(fd) }
+            source.resume()
+            watchers.append(source)
+        }
+    }
+
+    static let videoExtensions: Set<String> = [
+        "mp4", "mov", "mkv", "avi", "webm", "m4v", "ts", "m2ts", "mts",
+        "flv", "wmv", "mpg", "mpeg", "3gp", "3g2", "vob", "divx", "rmvb",
+    ]
+
+    /// Every file video: Documents recursively (Imported, Inbox, any
+    /// subfolder copied via Files) + linked folders recursively.
+    private func fileItems() -> [VideoItem] {
+        resolveLinkedFolders()
+        var seen = Set<String>()
+        var items: [VideoItem] = []
+        func scan(_ root: URL, external: Bool) {
+            let keys: [URLResourceKey] = [.creationDateKey, .isRegularFileKey]
+            guard let enumerator = FileManager.default.enumerator(
+                at: root, includingPropertiesForKeys: keys,
+                options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return }
+            for case let url as URL in enumerator {
+                guard Self.videoExtensions.contains(url.pathExtension.lowercased()),
+                      (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
+                      seen.insert(url.standardizedFileURL.path).inserted else { continue }
+                let created = (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate
+                if external {
+                    items.append(VideoItem(
+                        id: "ext:\(url.path)",
+                        title: url.deletingPathExtension().lastPathComponent,
+                        duration: Self.duration(ofFile: url),
+                        source: .external(path: url.path),
+                        folderName: url.deletingLastPathComponent().lastPathComponent,
+                        formatBadge: url.pathExtension.uppercased(),
+                        createdAt: created))
+                } else {
+                    let relative = String(url.path.dropFirst(Self.documentsURL.path.count + 1))
+                    items.append(VideoItem(
+                        id: "file:\(relative)",
+                        title: url.deletingPathExtension().lastPathComponent,
+                        duration: Self.duration(ofFile: url),
+                        source: .file(path: relative),
+                        folderName: "Downloads",
+                        formatBadge: url.pathExtension.uppercased(),
+                        createdAt: created))
+                }
+            }
+        }
+        scan(Self.documentsURL, external: false)
+        for folder in linkedFolderURLs { scan(folder, external: true) }
+        return items.sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
     }
 
     private static func duration(ofFile url: URL) -> TimeInterval {

@@ -7,6 +7,7 @@ struct VideoItem: Identifiable, Hashable {
     enum Source: Hashable {
         case photo(assetID: String)
         case file(path: String) // relative to Documents
+        case external(path: String) // absolute path in a user-linked folder (e.g. Downloads)
     }
 
     let id: String
@@ -18,8 +19,8 @@ struct VideoItem: Identifiable, Hashable {
     let createdAt: Date?
 
     var isImported: Bool {
-        if case .file = source { return true }
-        return false
+        if case .photo = source { return false }
+        return true
     }
 }
 

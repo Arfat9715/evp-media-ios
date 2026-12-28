@@ -18,6 +18,7 @@ struct PlayerView: View {
     @State private var showInfo = false
     @State private var toast: String?
     @State private var gestureLabel: String?
+    @State private var scrubTime: TimeInterval?
     @State private var hideTask: Task<Void, Never>?
 
     @AppStorage("evp.seekStep") private var seekStep = 10.0
@@ -35,29 +36,35 @@ struct PlayerView: View {
         let compact = geo.size.width < 560
         let landscape = geo.size.width > geo.size.height
         ZStack {
-            Color.black.ignoresSafeArea()
+            Color.black
+            // Video surface is always the full physical screen,
+            // edge to edge, in both orientations. Controls below
+            // are an overlay on top of it, never a layout sibling
+            // that can shrink or move the picture on rotate.
             VLCPlayerSurface(controller: controller)
-                .ignoresSafeArea()
+                .frame(width: geo.size.width, height: geo.size.height)
             gestureLayer(width: geo.size.width)
             if locked {
                 VStack {
                     Spacer()
-                    GlassCircleButton(icon: "lock-open", size: 46, iconSize: 20) {
+                    GlassCircleButton(icon: "lock-open", size: 48, iconSize: 23) {
                         locked = false
                         showControls()
                     }
-                    .padding(.bottom, 36)
+                    .padding(.bottom, 36 + geo.safeAreaInsets.bottom)
                 }
             } else if controlsVisible {
-                controls(compact: compact, landscape: landscape)
-                    .transition(.opacity)
+                controls(compact: compact, landscape: landscape, insets: geo.safeAreaInsets)
+                    .transition(.opacity.combined(with: .scale(scale: 0.985))
+                        .combined(with: .offset(y: 8)))
             }
             if let gestureLabel {
                 Text(gestureLabel)
                     .font(.headline.bold())
                     .foregroundStyle(.white)
                     .padding(.horizontal, 18).padding(.vertical, 10)
-                    .liquidGlass(cornerRadius: 20)
+                    .liquidGlass(cornerRadius: 22)
+                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
             }
             if let toast {
                 VStack {
@@ -88,6 +95,10 @@ struct PlayerView: View {
         }
         .frame(width: geo.size.width, height: geo.size.height)
         }
+        // GeometryReader must measure the whole screen, not the
+        // safe area: safe-area sizing shrank/switched the video
+        // on rotate (notch insets differ per orientation).
+        .ignoresSafeArea()
         .statusBarHidden(!controlsVisible || locked)
         .onAppear {
             let storeRef = store
@@ -109,6 +120,12 @@ struct PlayerView: View {
         .onChange(of: controller.videoAspect) { _, aspect in
             autoOrient(aspect: aspect)
         }
+        .onChange(of: controller.totalTime) { _, total in
+            if total > 0 { controller.prefetchThumbnails() }
+        }
+        .animation(EVPAnimation.spring, value: controlsVisible)
+        .animation(EVPAnimation.spring, value: gestureLabel)
+        .animation(EVPAnimation.spring, value: toast)
         .sheet(isPresented: $showAudio) { audioSheet }
         .sheet(isPresented: $showSubtitles) { subtitleSheet }
         .sheet(isPresented: $showSpeed) { speedSheet }
@@ -117,10 +134,11 @@ struct PlayerView: View {
 
     // MARK: - Controls (no logo over video, no Settings button)
 
-    private func controls(compact: Bool, landscape: Bool) -> some View {
+    private func controls(compact: Bool, landscape: Bool, insets: EdgeInsets) -> some View {
         VStack(spacing: 0) {
             HStack(alignment: .top, spacing: compact ? 8 : 12) {
-                GlassCircleButton(icon: "caret-left", size: compact ? 36 : 40) { dismiss() }
+                GlassCircleButton(icon: "caret-left", size: compact ? EVPMetrics.topButtonCompact : EVPMetrics.topButton,
+                              iconSize: compact ? EVPMetrics.topIconCompact : EVPMetrics.topIcon) { dismiss() }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(item.title).font(.subheadline.bold()).foregroundStyle(.white)
                         .lineLimit(2).truncationMode(.tail)
@@ -129,12 +147,15 @@ struct PlayerView: View {
                         .lineLimit(1).truncationMode(.tail)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 10).padding(.vertical, 7)
-                .liquidGlass(cornerRadius: 22)
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .frame(minHeight: compact ? EVPMetrics.topButtonCompact : EVPMetrics.topButton)
+                .liquidGlass(cornerRadius: (compact ? EVPMetrics.topButtonCompact : EVPMetrics.topButton) / 2)
                 .layoutPriority(0)
                 // Rotate sits beside Lock, as approved.
-                GlassCircleButton(icon: "arrows-clockwise", size: compact ? 36 : 40) { toggleOrientation(landscape: landscape) }
-                GlassCircleButton(icon: "lock", size: compact ? 36 : 40) {
+                GlassCircleButton(icon: "arrows-clockwise", size: compact ? EVPMetrics.topButtonCompact : EVPMetrics.topButton,
+                              iconSize: compact ? EVPMetrics.topIconCompact : EVPMetrics.topIcon) { toggleOrientation(landscape: landscape) }
+                GlassCircleButton(icon: "lock", size: compact ? EVPMetrics.topButtonCompact : EVPMetrics.topButton,
+                              iconSize: compact ? EVPMetrics.topIconCompact : EVPMetrics.topIcon) {
                     locked = true
                     controlsVisible = false
                 }
@@ -148,14 +169,17 @@ struct PlayerView: View {
                     }
                     ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
                 } label: {
-                    PhIcon(name: "dots-three-vertical", size: 18)
+                    PhIcon(name: "dots-three-vertical",
+                           size: compact ? EVPMetrics.topIconCompact : EVPMetrics.topIcon)
                         .foregroundStyle(.white)
-                        .frame(width: compact ? 36 : 40, height: compact ? 36 : 40)
-                        .liquidGlass(cornerRadius: 20)
+                        .frame(width: compact ? EVPMetrics.topButtonCompact : EVPMetrics.topButton,
+                               height: compact ? EVPMetrics.topButtonCompact : EVPMetrics.topButton)
+                        .liquidGlass(cornerRadius: (compact ? EVPMetrics.topButtonCompact : EVPMetrics.topButton) / 2)
                 }
             }
-            .padding(.horizontal, compact ? 12 : 16)
-            .padding(.top, 10)
+            .padding(.leading, (compact ? 12 : 16) + insets.leading)
+            .padding(.trailing, (compact ? 12 : 16) + insets.trailing)
+            .padding(.top, 10 + insets.top)
 
             Spacer().allowsHitTesting(false)
 
@@ -168,15 +192,16 @@ struct PlayerView: View {
                         .liquidGlass(cornerRadius: compact ? 28 : 32, tint: EVPTheme.orange)
                         .contentShape(Circle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(GlassPressStyle())
                 skipButton(icon: "fast-forward", delta: seekStep, compact: compact)
             }
 
             Spacer().allowsHitTesting(false)
 
             bottomCapsule(compact: compact, landscape: landscape)
-                .padding(.horizontal, compact ? 12 : 16)
-                .padding(.bottom, 14)
+                .padding(.leading, (compact ? 12 : 16) + insets.leading)
+                .padding(.trailing, (compact ? 12 : 16) + insets.trailing)
+                .padding(.bottom, 14 + insets.bottom)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -184,25 +209,27 @@ struct PlayerView: View {
     private func skipButton(icon: String, delta: TimeInterval, compact: Bool) -> some View {
         Button { controller.skip(by: delta); showControls() } label: {
             VStack(spacing: 1) {
-                PhIcon(name: icon, size: compact ? 18 : 20)
-                Text("\(Int(seekStep))s").font(.caption2.bold())
+                PhIcon(name: icon, size: compact ? 20 : 22)
+                Text("\(Int(seekStep))s").font(.caption.bold())
             }
             .foregroundStyle(.white)
             .frame(width: compact ? 46 : 52, height: compact ? 46 : 52)
             .liquidGlass(cornerRadius: compact ? 23 : 26, tint: EVPTheme.orange.opacity(0.6))
             .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(GlassPressStyle())
     }
 
     private func bottomCapsule(compact: Bool, landscape: Bool) -> some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 10) {
             HStack(spacing: 10) {
-                Text(formatTime(controller.currentTime))
+                Text(formatTime(scrubTime ?? controller.currentTime))
                     .font(.caption.bold()).foregroundStyle(.white)
                     .monospacedDigit().lineLimit(1)
-                    .frame(width: 46, alignment: .leading)
-                SeekBar(value: controller.currentTime, total: controller.totalTime) { target in
+                    .frame(width: 48, alignment: .leading)
+                SeekBar(value: controller.currentTime, total: controller.totalTime,
+                        thumbnail: { await controller.thumbnail(at: $0) },
+                        onScrubChange: { scrubTime = $0 }) { target in
                     controller.seek(to: target)
                     showControls()
                 }
@@ -210,7 +237,7 @@ struct PlayerView: View {
                 Text(formatTime(controller.totalTime))
                     .font(.caption.bold()).foregroundStyle(.white)
                     .monospacedDigit().lineLimit(1)
-                    .frame(width: 46, alignment: .trailing)
+                    .frame(width: 48, alignment: .trailing)
             }
             if compact {
                 // Portrait: pills share the width equally, volume on its own
@@ -231,7 +258,7 @@ struct PlayerView: View {
                 HStack(spacing: 8) {
                     Spacer()
                     GlassCircleButton(icon: landscape ? "corners-in" : "corners-out",
-                                      size: 32, iconSize: 15) { toggleOrientation(landscape: landscape) }
+                                      size: EVPMetrics.pillHeight, iconSize: EVPMetrics.pillIcon) { toggleOrientation(landscape: landscape) }
                 }
             } else {
                 HStack(spacing: 10) {
@@ -247,13 +274,13 @@ struct PlayerView: View {
                                active: controller.rate != 1, expand: false) { showSpeed = true }
                     Spacer(minLength: 8)
                     GlassCircleButton(icon: landscape ? "corners-in" : "corners-out",
-                                      size: 34, iconSize: 16) { toggleOrientation(landscape: landscape) }
+                                      size: EVPMetrics.pillHeight, iconSize: EVPMetrics.pillIcon) { toggleOrientation(landscape: landscape) }
                 }
             }
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
+        .padding(.horizontal, EVPMetrics.barPadding).padding(.vertical, 12)
         .frame(maxWidth: .infinity)
-        .liquidGlass(cornerRadius: 26)
+        .liquidGlass(cornerRadius: EVPMetrics.barRadius)
     }
 
     private var selectedAudioShort: String {
@@ -263,19 +290,20 @@ struct PlayerView: View {
     private func pillButton(icon: String, label: String, active: Bool, expand: Bool,
                             action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                PhIcon(name: icon, size: 15)
-                Text(label).font(.footnote.bold())
-                    .lineLimit(1).minimumScaleFactor(0.75)
+            HStack(spacing: 7) {
+                PhIcon(name: icon, size: EVPMetrics.pillIcon)
+                Text(label).font(.system(size: 14, weight: .bold))
+                    .lineLimit(1).minimumScaleFactor(0.72)
             }
             .foregroundStyle(.white)
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 14)
+            .frame(minWidth: expand ? nil : 118)
             .frame(maxWidth: expand ? .infinity : nil)
-            .frame(height: 32)
-            .liquidGlass(cornerRadius: 16, tint: active ? EVPTheme.orange : nil)
+            .frame(height: EVPMetrics.pillHeight)
+            .liquidGlass(cornerRadius: EVPMetrics.pillRadius, tint: active ? EVPTheme.orange : nil)
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(GlassPressStyle())
     }
 
     // MARK: - Sheets
@@ -360,11 +388,11 @@ struct PlayerView: View {
                 Text(label).foregroundStyle(.white).font(.body)
                 Spacer()
                 if selected {
-                    PhIcon(name: "check", size: 20).foregroundStyle(EVPTheme.orangeLight)
+                    PhIcon(name: "check", size: 22).foregroundStyle(EVPTheme.orangeLight)
                 }
             }
-            .padding(.horizontal, 16).padding(.vertical, 13)
-            .liquidGlass(cornerRadius: 18, tint: selected ? EVPTheme.orange.opacity(0.5) : nil)
+            .padding(.horizontal, 16).padding(.vertical, 14)
+            .liquidGlass(cornerRadius: 20, tint: selected ? EVPTheme.orange.opacity(0.5) : nil)
         }
         .buttonStyle(.plain)
     }
@@ -381,9 +409,9 @@ struct PlayerView: View {
                 guard !locked else { return }
                 if controlsVisible {
                     hideTask?.cancel()
-                    withAnimation(.easeOut(duration: 0.25)) { controlsVisible = false }
+                    withAnimation(EVPAnimation.spring) { controlsVisible = false }
                 } else {
-                    withAnimation(.easeOut(duration: 0.25)) { showControls() }
+                    withAnimation(EVPAnimation.spring) { showControls() }
                 }
             },
             onDoubleTap: { x in
@@ -433,7 +461,7 @@ struct PlayerView: View {
         hideTask = Task {
             try? await Task.sleep(nanoseconds: 6_000_000_000)
             if !Task.isCancelled, controller.isPlaying, !locked {
-                withAnimation(.easeOut(duration: 0.3)) { controlsVisible = false }
+                withAnimation(EVPAnimation.spring) { controlsVisible = false }
             }
         }
     }
@@ -475,42 +503,111 @@ struct PlayerView: View {
     }
 }
 
+/// Timeline like iPhone Photos: the bar thickens while dragging, a
+/// glass preview bubble (frame thumbnail + time) floats above the
+/// finger, and scrubbing is smooth with a light haptic per second.
+/// Unsupported formats (e.g. MKV) show the time bubble only.
 struct SeekBar: View {
     let value: TimeInterval
     let total: TimeInterval
+    var thumbnail: (TimeInterval) async -> UIImage? = { _ in nil }
+    var onScrubChange: (TimeInterval?) -> Void = { _ in }
     let onSeek: (TimeInterval) -> Void
+
     @State private var scrubbing: Double?
+    @State private var preview: UIImage?
+    @State private var previewBucket = -1
+    @State private var lastHapticSecond = -1
+
+    private var isScrubbing: Bool { scrubbing != nil }
 
     var body: some View {
         GeometryReader { geo in
             let fraction = total > 0 ? min(max((scrubbing ?? value) / total, 0), 1) : 0
+            let trackHeight: CGFloat = isScrubbing ? 14 : 7
+            let knob: CGFloat = isScrubbing ? 26 : 18
             ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.28)).frame(height: 6)
-                Capsule().fill(EVPTheme.orange)
-                    .frame(width: geo.size.width * fraction, height: 6)
+                Capsule().fill(.white.opacity(0.28)).frame(height: trackHeight)
+                Capsule().fill(LinearGradient(colors: [EVPTheme.orangeLight, EVPTheme.orange],
+                                              startPoint: .leading, endPoint: .trailing))
+                    .frame(width: geo.size.width * fraction, height: trackHeight)
                 Circle().fill(.white)
-                    .frame(width: 16, height: 16)
-                    .shadow(color: .black.opacity(0.4), radius: 4)
-                    .offset(x: min(max(0, geo.size.width * fraction - 8), max(0, geo.size.width - 16)))
+                    .frame(width: knob, height: knob)
+                    .shadow(color: .black.opacity(0.45), radius: 5, y: 2)
+                    .offset(x: min(max(0, geo.size.width * fraction - knob / 2),
+                                   max(0, geo.size.width - knob)))
+                if let scrubbing {
+                    previewBubble(time: scrubbing)
+                        .offset(x: min(max(0, geo.size.width * fraction - 58),
+                                       max(0, geo.size.width - 116)),
+                                y: preview == nil ? -54 : -104)
+                        .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .bottom)))
+                }
             }
             .frame(height: 28)
             .contentShape(Rectangle())
+            .animation(EVPAnimation.snappy, value: isScrubbing)
+            .animation(EVPAnimation.snappy, value: preview == nil)
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { drag in
                         guard total > 0 else { return }
                         let f = min(max(drag.location.x / geo.size.width, 0), 1)
-                        scrubbing = f * total
+                        let target = f * total
+                        scrubbing = target
+                        onScrubChange(target)
+                        let second = Int(target)
+                        if second != lastHapticSecond {
+                            lastHapticSecond = second
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.5)
+                        }
+                        let bucket = Int(target / 2)
+                        if bucket != previewBucket {
+                            previewBucket = bucket
+                            Task { @MainActor in
+                                let image = await thumbnail(target)
+                                if previewBucket == bucket { preview = image }
+                            }
+                        }
                     }
                     .onEnded { drag in
                         guard total > 0 else { return }
                         let f = min(max(drag.location.x / geo.size.width, 0), 1)
-                        onSeek(f * total)
-                        scrubbing = nil
+                        let target = f * total
+                        onSeek(target)
+                        // Hold the scrub position briefly so the bar does
+                        // not jump back before libVLC reports the new time.
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 350_000_000)
+                            if scrubbing == target {
+                                scrubbing = nil
+                                preview = nil
+                                previewBucket = -1
+                                onScrubChange(nil)
+                            }
+                        }
                     }
             )
         }
         .frame(height: 28)
+    }
+
+    private func previewBubble(time: TimeInterval) -> some View {
+        VStack(spacing: 5) {
+            if let preview {
+                Image(uiImage: preview)
+                    .resizable().scaledToFill()
+                    .frame(width: 104, height: 59)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(.white.opacity(0.35), lineWidth: 1))
+            }
+            Text(formatTime(time))
+                .font(.caption.bold()).foregroundStyle(.white).monospacedDigit()
+        }
+        .padding(6)
+        .frame(width: 116)
+        .liquidGlass(cornerRadius: 16)
     }
 }
 

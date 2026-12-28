@@ -45,7 +45,13 @@ struct ThumbnailView: View {
                 }
             }
         } else if case .file(let path) = item.source {
-            let url = LibraryStore.documentsURL.appendingPathComponent(path)
+            await loadFileThumbnail(LibraryStore.documentsURL.appendingPathComponent(path))
+        } else if case .external(let path) = item.source {
+            await loadFileThumbnail(URL(fileURLWithPath: path))
+        }
+    }
+
+    private func loadFileThumbnail(_ url: URL) async {
             image = await Task.detached {
                 let asset = AVURLAsset(url: url)
                 let generator = AVAssetImageGenerator(asset: asset)
@@ -57,7 +63,6 @@ struct ThumbnailView: View {
                 }
                 return nil
             }.value
-        }
     }
 }
 
@@ -135,6 +140,7 @@ struct LibraryView: View {
     @Binding var playing: VideoItem?
     @State private var search = ""
     @State private var importing = false
+    @State private var linkingFolder = false
     @State private var sortNewest = true
 
     private var filtered: [VideoItem] {
@@ -153,6 +159,10 @@ struct LibraryView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 header
+                if store.authorization == .limited || store.authorization == .denied
+                    || store.authorization == .restricted {
+                    permissionBanner
+                }
                 searchBar
                 if search.isEmpty, !store.continueWatching.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
@@ -209,10 +219,19 @@ struct LibraryView: View {
         }
         .onAppear { Task { await store.reload() } }
         .fileImporter(isPresented: $importing,
-                      allowedContentTypes: [.movie, .video, .mpeg4Movie, .quickTimeMovie],
+                      allowedContentTypes: [.movie, .video, .mpeg4Movie, .quickTimeMovie]
+                        + ["mkv", "avi", "webm", "wmv", "flv", "ts", "m2ts"]
+                            .compactMap { UTType(filenameExtension: $0) },
                       allowsMultipleSelection: true) { result in
             if case .success(let urls) = result {
                 Task { await store.importFiles(urls) }
+            }
+        }
+        .fileImporter(isPresented: $linkingFolder,
+                      allowedContentTypes: [.folder],
+                      allowsMultipleSelection: false) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                Task { await store.addLinkedFolder(url) }
             }
         }
     }
@@ -240,15 +259,50 @@ struct LibraryView: View {
                     .font(.subheadline).foregroundStyle(.white.opacity(0.6))
             }
             Spacer()
-            GlassCircleButton(icon: "plus") { importing = true }
-                .accessibilityLabel("Import videos")
+            Menu {
+                Button { importing = true } label: {
+                    Label("Import Videos", systemImage: "square.and.arrow.down")
+                }
+                Button { linkingFolder = true } label: {
+                    Label("Add Folder (e.g. Downloads)", systemImage: "folder.badge.plus")
+                }
+            } label: {
+                PhIcon(name: "plus", size: 23).foregroundStyle(.white)
+                    .frame(width: 48, height: 48).liquidGlass(cornerRadius: 24)
+            }
+            .accessibilityLabel("Import videos or add a folder")
         }
         .padding(.top, 8)
     }
 
+    /// Limited/denied Photos access: only selected videos can show.
+    /// One tap to iOS Settings to switch to Allow Full Access.
+    private var permissionBanner: some View {
+        HStack(spacing: 12) {
+            PhIcon(name: "image", size: 22).foregroundStyle(EVPTheme.orangeLight)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(store.authorization == .limited
+                     ? "Limited access — only selected videos show"
+                     : "Video access is off")
+                    .font(.subheadline.bold()).foregroundStyle(.white)
+                Text("Allow Full Access once and every gallery video appears here automatically.")
+                    .font(.caption).foregroundStyle(.white.opacity(0.6))
+            }
+            Spacer()
+            Button("Allow") {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
+            }
+            .font(.subheadline.bold()).foregroundStyle(EVPTheme.orangeLight)
+        }
+        .padding(16)
+        .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
+    }
+
     private var searchBar: some View {
         HStack(spacing: 10) {
-            PhIcon(name: "magnifying-glass", size: 20).foregroundStyle(.white.opacity(0.6))
+            PhIcon(name: "magnifying-glass", size: 21).foregroundStyle(.white.opacity(0.6))
             TextField("Search videos, folders…", text: $search)
                 .foregroundStyle(.white)
                 .autocorrectionDisabled()
@@ -258,8 +312,9 @@ struct LibraryView: View {
                 }
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 13)
-        .liquidGlass(cornerRadius: 28)
+        .padding(.horizontal, 16)
+        .frame(height: 52)
+        .liquidGlass(cornerRadius: EVPMetrics.barRadius)
     }
 
     private var emptyState: some View {
@@ -267,7 +322,7 @@ struct LibraryView: View {
             PhIcon(name: "film-strip", size: 44).foregroundStyle(.white.opacity(0.4))
             Text(store.authorization == .denied || store.authorization == .restricted
                  ? "Video access is off. You can still import videos with the + button, or allow access in iOS Settings."
-                 : "No videos yet. Tap + to import a video file.")
+                 : "No videos yet. Tap + to import a video, or add your Downloads folder once and new downloads will appear here automatically.")
                 .font(.subheadline)
                 .foregroundStyle(.white.opacity(0.65))
                 .multilineTextAlignment(.center)
