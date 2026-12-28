@@ -87,7 +87,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
 
     private func tick() {
         let ms = player.time.intValue
-        if ms > 0 { currentTime = TimeInterval(ms) / 1000 }
+        if ms >= 0, player.state != .stopped { currentTime = TimeInterval(ms) / 1000 }
         if let length = player.media?.length.intValue, length > 0 {
             totalTime = TimeInterval(length) / 1000
         }
@@ -101,8 +101,17 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     func seek(to time: TimeInterval) {
         let clamped = min(max(time, 0), max(totalTime, 0))
         currentTime = clamped
-        if totalTime > 0 {
-            player.position = Float(clamped / totalTime)
+        guard totalTime > 0 else { return }
+        // At the end libVLC ignores position seeks; restart first, then
+        // seek by absolute time (also makes skip-back from the end work).
+        if player.state == .ended || player.state == .stopped {
+            player.play()
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                self.player.time = VLCTime(int: Int32(clamped * 1000))
+            }
+        } else {
+            player.time = VLCTime(int: Int32(clamped * 1000))
         }
     }
     func skip(by delta: TimeInterval) { seek(to: currentTime + delta) }
@@ -253,13 +262,32 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
 
 /// Hosts the libVLC video surface in SwiftUI.
 /// No EVP logo is drawn over the video.
+/// libVLC sizes its video subview once, when the drawable is set; without
+/// this the picture stays in a small box at the top on rotation/resize.
+final class VLCSurfaceView: UIView {
+    var onFirstLayout: (() -> Void)?
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        for subview in subviews {
+            subview.frame = bounds
+            subview.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        }
+        if bounds.width > 0, bounds.height > 0, let onFirstLayout {
+            self.onFirstLayout = nil
+            onFirstLayout()
+        }
+    }
+}
+
 struct VLCPlayerSurface: UIViewRepresentable {
     let controller: PlayerController
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
+    func makeUIView(context: Context) -> VLCSurfaceView {
+        let view = VLCSurfaceView()
         view.backgroundColor = .black
-        controller.attachSurface(view)
+        view.onFirstLayout = { [weak controller, weak view] in if let view { controller?.attachSurface(view) } }
         return view
     }
-    func updateUIView(_ uiView: UIView, context: Context) {}
+    func updateUIView(_ uiView: VLCSurfaceView, context: Context) {
+        uiView.setNeedsLayout()
+    }
 }

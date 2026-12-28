@@ -43,7 +43,7 @@ struct SettingsView: View {
                     .padding(.horizontal, 6)
             }
             .padding(.horizontal, 18)
-            .padding(.bottom, 110)
+            .padding(.bottom, 128)
         }
     }
 

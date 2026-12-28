@@ -205,8 +205,9 @@ struct LibraryView: View {
                 }
             }
             .padding(.horizontal, 18)
-            .padding(.bottom, 110)
+            .padding(.bottom, 128)
         }
+        .onAppear { Task { await store.reload() } }
         .fileImporter(isPresented: $importing,
                       allowedContentTypes: [.movie, .video, .mpeg4Movie, .quickTimeMovie],
                       allowsMultipleSelection: true) { result in
@@ -316,7 +317,7 @@ struct FoldersView: View {
                 }
             }
             .padding(.horizontal, 18)
-            .padding(.bottom, 110)
+            .padding(.bottom, 128)
         }
     }
 }
@@ -327,17 +328,35 @@ struct FolderDetailView: View {
     @EnvironmentObject var store: LibraryStore
     var body: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 14),
-                                GridItem(.flexible(), spacing: 14)], spacing: 18) {
-                ForEach(store.videos(in: folder)) { item in
-                    VideoCard(item: item, progressFraction: store.progress[item.id]?.fraction) {
-                        playing = item
+            if store.videos(in: folder).isEmpty {
+                VStack(spacing: 12) {
+                    PhIcon(name: "film-strip", size: 44).foregroundStyle(.white.opacity(0.4))
+                    Text("No videos in \(folder.name) yet.")
+                        .font(.subheadline).foregroundStyle(.white.opacity(0.65))
+                        .multilineTextAlignment(.center)
+                    Text("Videos you add to Photos will appear here automatically.")
+                        .font(.caption).foregroundStyle(.white.opacity(0.45))
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(28)
+                .liquidGlass(cornerRadius: 24)
+                .padding(.horizontal, 18)
+                .padding(.top, 24)
+            } else {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 14),
+                                    GridItem(.flexible(), spacing: 14)], spacing: 18) {
+                    ForEach(store.videos(in: folder)) { item in
+                        VideoCard(item: item, progressFraction: store.progress[item.id]?.fraction) {
+                            playing = item
+                        }
                     }
                 }
+                .padding(.horizontal, 18)
+                .padding(.bottom, 128)
             }
-            .padding(.horizontal, 18)
-            .padding(.bottom, 110)
         }
+        .onAppear { Task { await store.reload() } }
         .navigationTitle(folder.name)
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -367,7 +386,7 @@ struct FavoritesView: View {
                 }
             }
             .padding(.horizontal, 18)
-            .padding(.bottom, 110)
+            .padding(.bottom, 128)
         }
     }
     private func grid(_ items: [VideoItem]) -> some View {

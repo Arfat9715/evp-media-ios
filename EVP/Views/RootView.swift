@@ -3,6 +3,7 @@ import SwiftUI
 
 struct RootView: View {
     @EnvironmentObject var store: LibraryStore
+    @Environment(\.scenePhase) private var scenePhase
     @State private var tab = 0
     @State private var playing: VideoItem?
     @State private var playingURL: URL?
@@ -58,6 +59,9 @@ struct RootView: View {
             } else if askedPermission {
                 await store.reload()
             }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Task { await store.reload() } }
         }
         .onChange(of: playing) { _, item in
             guard let item else { return }

@@ -5,7 +5,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 @MainActor
-final class LibraryStore: ObservableObject {
+final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserver {
     @Published var authorization: PHAuthorizationStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
     @Published var videos: [VideoItem] = []
     @Published var folders: [VideoFolder] = []
@@ -28,13 +28,23 @@ final class LibraryStore: ObservableObject {
 
     private var assetsByID: [String: PHAsset] = [:]
 
-    init() {
+    override init() {
+        super.init()
         favorites = load(Set<String>.self, key: "evp.favorites") ?? []
         playlist = load([String].self, key: "evp.playlist") ?? []
         if let data = UserDefaults.standard.data(forKey: "evp.progress"),
            let decoded = try? JSONDecoder().decode([String: WatchProgress].self, from: data) {
             progress = decoded
         }
+        // Refresh automatically when videos are added to / removed from
+        // Photos while the app is running.
+        PHPhotoLibrary.shared().register(self)
+    }
+
+    deinit { PHPhotoLibrary.shared().unregisterChangeObserver(self) }
+
+    nonisolated func photoLibraryDidChange(_ changeInstance: PHChange) {
+        Task { @MainActor in await self.reload() }
     }
 
     // MARK: - Permission
@@ -49,6 +59,7 @@ final class LibraryStore: ObservableObject {
     // MARK: - Loading
 
     func reload() async {
+        authorization = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         isLoading = true
         defer { isLoading = false }
         var items: [VideoItem] = []
