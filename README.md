@@ -27,6 +27,10 @@ control, gestures, and a library that finds all your videos automatically.
 [Privacy](#privacy) ·
 [Credits & licences](#credits--licences)
 
+<br />
+
+<img src="docs/demo.gif" alt="EVP Media for iPhone animated demo — Liquid Glass video library and player" width="720" />
+
 </div>
 
 ---
@@ -165,6 +169,8 @@ EVP Media for iPhone is **not on the App Store yet**. Publishing there
 requires Apple's developer program at **US$99 per year**, which is a real
 cost for a free, no-profit project — so for now the app is distributed as
 source code and unsigned builds you can install yourself, free.
+
+**[⬇️ Download v0.03](https://github.com/Arfat9715/evp-media-ios/releases/tag/v0.03)**
 
 ### Option 1 — Sideload onto your iPhone (no Mac needed)
 
