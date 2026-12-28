@@ -152,10 +152,11 @@ struct PlayerView: View {
                                                insets: EdgeInsets) -> CGFloat {
         landscape ? 8 : bottomBarGap + insets.bottom
     }
-    /// Capsule height: timeline row (44) + spacing + controller
-    /// row (60 compact / 68) + vertical padding (6 / 12 x2).
+    /// Capsule height (made a bit smaller, user request):
+    /// timeline row (28) + spacing (0 / 6) + controller row
+    /// (54 compact / 60) + vertical padding (4 / 8 x2).
     private static func bottomBarHeight(compact: Bool) -> CGFloat {
-        compact ? 118 : 146
+        compact ? 90 : 110
     }
     /// Distance from the physical bottom edge to the bar's
     /// top edge.
@@ -365,68 +366,55 @@ struct PlayerView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.9)))
             }
             if let indicator {
-                // Volume/brightness feedback: icon, percent and a
-                // bar, on the side being swiped (brightness left,
-                // volume right), like the system HUD.
+                // Volume/brightness feedback (user-approved
+                // picture): a square rounded-corner Liquid Glass
+                // box in the CENTRE of the screen — speaker/sun
+                // icon, horizontal level bars inside, percent.
+                // Side swipe still triggers it (left brightness,
+                // right volume); only the box moved to centre.
                 let level = min(max(indicator.value, 0), 1)
-                HStack {
-                    if indicator.kind == .volume { Spacer() }
-                    // Premium vertical Liquid Glass HUD, like the
-                    // system volume/brightness pill: the fill rises
-                    // smoothly with the finger, icon glows with level.
-                    VStack(spacing: 10) {
-                        ZStack {
-                            Circle().fill(EVPTheme.orange.opacity(0.22 + 0.30 * level))
-                                .frame(width: 46, height: 46)
-                            PhIcon(name: indicator.kind == .volume ? "speaker-high" : "sun",
-                                   size: 24)
-                                .foregroundStyle(.white)
-                                .scaleEffect(0.92 + 0.16 * level)
-                        }
-                        .shadow(color: EVPTheme.orange.opacity(0.45 * level), radius: 10)
-                        ZStack(alignment: .bottom) {
-                            Capsule().fill(.white.opacity(0.16))
-                            Capsule()
-                                .fill(LinearGradient(
-                                    colors: [EVPTheme.orange, EVPTheme.orangeLight],
-                                    startPoint: .bottom, endPoint: .top))
-                                .frame(height: max(10, 104 * level))
-                                .shadow(color: EVPTheme.orange.opacity(0.55), radius: 6)
-                        }
-                        .frame(width: 10, height: 104)
-                        .overlay(alignment: .top) {
-                            Capsule().fill(.white.opacity(0.35))
-                                .frame(width: 3, height: 96).offset(x: -1.5, y: 4)
-                                .allowsHitTesting(false)
-                        }
-                        Text("\(Int((level * 100).rounded()))%")
-                            .font(.headline.bold()).foregroundStyle(.white)
-                            .monospacedDigit()
-                            .contentTransition(.numericText())
-                        Text(indicator.kind == .volume ? "VOLUME" : "BRIGHTNESS")
-                            .font(.system(size: 9, weight: .bold))
-                            .tracking(1.4)
-                            .foregroundStyle(.white.opacity(0.65))
+                VStack(spacing: 14) {
+                    ZStack {
+                        Circle().fill(EVPTheme.orange.opacity(0.22 + 0.30 * level))
+                            .frame(width: 58, height: 58)
+                        PhIcon(name: indicator.kind == .volume ? "speaker-high" : "sun",
+                               size: 30)
+                            .foregroundStyle(.white)
+                            .scaleEffect(0.92 + 0.16 * level)
                     }
-                    // Fixed size for BOTH HUDs: the VOLUME and
-                    // BRIGHTNESS labels have different text widths,
-                    // which made one HUD thicker than the other.
-                    // Same width and height, whichever is swiped.
-                    .frame(width: 92, height: 216)
-                    .animation(.spring(response: 0.22, dampingFraction: 0.9),
-                               value: indicator.value)
-                    .padding(.horizontal, 16).padding(.vertical, 16)
-                    .liquidGlass(cornerRadius: 32)
-                    if indicator.kind == .brightness { Spacer() }
+                    .shadow(color: EVPTheme.orange.opacity(0.45 * level), radius: 12)
+                    // Horizontal bars: 12 segments fill left to
+                    // right with the level, like the old iOS HUD.
+                    HStack(spacing: 4) {
+                        ForEach(0..<12, id: \.self) { i in
+                            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                .fill(Double(i) / 12 < level
+                                      ? AnyShapeStyle(LinearGradient(
+                                            colors: [EVPTheme.orange, EVPTheme.orangeLight],
+                                            startPoint: .bottom, endPoint: .top))
+                                      : AnyShapeStyle(.white.opacity(0.16)))
+                                .frame(width: 7, height: 22)
+                        }
+                    }
+                    .shadow(color: EVPTheme.orange.opacity(0.35 * level), radius: 5)
+                    Text("\(Int((level * 100).rounded()))%")
+                        .font(.title3.bold()).foregroundStyle(.white)
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                    Text(indicator.kind == .volume ? "VOLUME" : "BRIGHTNESS")
+                        .font(.system(size: 9, weight: .bold))
+                        .tracking(1.4)
+                        .foregroundStyle(.white.opacity(0.65))
                 }
-                // Side-specific insets: brightness hugs the leading
-                // edge, volume the trailing edge, and whichever side
-                // carries the notch in landscape gets its full inset
-                // plus a margin. Top/bottom insets centre the HUD in
-                // the safe rect, below the Dynamic Island in portrait
-                // and above the home indicator in both orientations.
-                .padding(.leading, 16 + insets.leading)
-                .padding(.trailing, 16 + insets.trailing)
+                // Square box, same size for volume and brightness.
+                .frame(width: 172, height: 172)
+                .animation(.spring(response: 0.22, dampingFraction: 0.9),
+                           value: indicator.value)
+                .liquidGlass(cornerRadius: 36)
+                // Centred in the safe rect, so it never sits
+                // under the notch / Dynamic Island / home bar.
+                .padding(.leading, insets.leading)
+                .padding(.trailing, insets.trailing)
                 .padding(.top, insets.top)
                 .padding(.bottom, insets.bottom)
                 .frame(width: fullSize.width, height: fullSize.height)
@@ -1011,10 +999,10 @@ struct PlayerView: View {
         Button(action: action) {
             PhIcon(name: icon, size: compact ? 24 : 26)
                 .foregroundStyle(.white)
-                .frame(width: compact ? 48 : 54, height: compact ? 48 : 54)
-                .liquidGlass(cornerRadius: compact ? 24 : 27,
+                .frame(width: compact ? 42 : 48, height: compact ? 42 : 48)
+                .liquidGlass(cornerRadius: compact ? 21 : 24,
                              tint: EVPTheme.orange.opacity(0.6), raised: true, interactive: true)
-                .frame(width: compact ? 52 : 58, height: compact ? 52 : 58)
+                .frame(width: compact ? 46 : 52, height: compact ? 46 : 52)
                 .contentShape(Circle())
                 .opacity(enabled ? 1 : 0.35)
         }
@@ -1130,8 +1118,8 @@ struct PlayerView: View {
     /// real hit-frame widths + spacing (audio cc prev play next speed).
     private func controllerOffsets(compact: Bool, insets: EdgeInsets,
                                    fullSize: CGSize) -> [CGFloat] {
-        let widths: [CGFloat] = compact ? [44, 44, 52, 60, 52, 44]
-                                        : [50, 50, 58, 68, 58, 50]
+        let widths: [CGFloat] = compact ? [40, 40, 46, 54, 46, 40]
+                                        : [46, 46, 52, 60, 52, 46]
         let spacing = controllerSpacing(compact: compact, insets: insets,
                                         fullSize: fullSize)
         let total = widths.reduce(0, +) + spacing * CGFloat(widths.count - 1)
@@ -1167,11 +1155,11 @@ struct PlayerView: View {
             }
             Button { controller.togglePlay(); showControls() } label: {
                 PhIcon(name: controller.isPlaying ? "pause" : "play",
-                       size: compact ? 28 : 30)
+                       size: compact ? 25 : 27)
                     .foregroundStyle(.white)
-                    .frame(width: compact ? 58 : 64, height: compact ? 58 : 64)
-                    .liquidGlass(cornerRadius: compact ? 29 : 32, tint: EVPTheme.orange, raised: true, interactive: true)
-                    .frame(width: compact ? 60 : 68, height: compact ? 60 : 68)
+                    .frame(width: compact ? 52 : 58, height: compact ? 52 : 58)
+                    .liquidGlass(cornerRadius: compact ? 26 : 29, tint: EVPTheme.orange, raised: true, interactive: true)
+                    .frame(width: compact ? 54 : 60, height: compact ? 54 : 60)
                     .contentShape(Circle())
             }
             .buttonStyle(GlassPressStyle(interactiveGlass: true))
@@ -1189,7 +1177,7 @@ struct PlayerView: View {
     }
 
     private func bottomCapsule(compact: Bool, landscape: Bool, insets: EdgeInsets, fullSize: CGSize) -> some View {
-        VStack(spacing: compact ? 2 : 10) {
+        VStack(spacing: compact ? 0 : 6) {
             HStack(spacing: 10) {
                 Text(formatTime(scrubTime ?? controller.currentTime))
                     .font(.caption.bold()).foregroundStyle(.white)
@@ -1209,20 +1197,21 @@ struct PlayerView: View {
                     .frame(width: 54, alignment: .trailing)
                 // Side buttons beside the timeline, one aligned row.
                 GlassCircleButton(icon: aspectMode == .fit ? "expand" : "shrink",
-                                  size: 32, iconSize: EVPMetrics.pillIcon,
+                                  size: 28, iconSize: EVPMetrics.pillIcon,
                                   tint: aspectMode == .fit ? nil : EVPTheme.orange, raised: true) { toggleFill() }
                 .accessibilityLabel("Aspect ratio \(aspectMode.label), tap to change")
                 GlassCircleButton(icon: isFullscreen ? "corners-in" : "corners-out",
-                                  size: 32, iconSize: EVPMetrics.pillIcon,
+                                  size: 28, iconSize: EVPMetrics.pillIcon,
                                   tint: isFullscreen ? EVPTheme.orange : nil, raised: true) {
                     toggleFullscreen()
                 }
                 .accessibilityLabel(isFullscreen ? "Exit fullscreen" : "Fullscreen")
                 .accessibilityAddTraits(isFullscreen ? [.isSelected] : [])
             }
+            .frame(height: 28)
             controllerRow(compact: compact, landscape: landscape, insets: insets, fullSize: fullSize)
         }
-        .padding(.horizontal, EVPMetrics.barPadding).padding(.vertical, compact ? 6 : 12)
+        .padding(.horizontal, EVPMetrics.barPadding).padding(.vertical, compact ? 4 : 8)
         .frame(maxWidth: .infinity)
         // ONE full glass bar, as before: a single Liquid Glass
         // border enclosing the whole area from the timeline
@@ -1274,7 +1263,7 @@ struct PlayerView: View {
         .liquidGlass(cornerRadius: compact ? 19 : 22, tint: active ? EVPTheme.orange : nil, raised: true, interactive: true,
                      morphID: popupOpen(kind) ? nil : "evp-popup-\(kind)",
                      morphNamespace: popupNamespace)
-        .frame(width: compact ? 44 : 50, height: compact ? 44 : 50)
+        .frame(width: compact ? 40 : 46, height: compact ? 40 : 46)
         .contentShape(Circle())
         // Press scale only as the pre-iOS 26 fallback: on iOS 26
         // the interactive glass itself scales/shimmers under the
@@ -1369,7 +1358,7 @@ struct PlayerView: View {
         // row centre is this far above the button centre, rows
         // are 32pt with 4pt spacing (36pt stride) — the same
         // numbers smallPopup draws with, both orientations.
-        let bottomCenter: CGFloat = compact ? 112 : 130  // popup bottom row centre above button centre, popup capped 8pt above the glass bar's real top edge
+        let bottomCenter: CGFloat = compact ? 89 : 102  // popup bottom row centre above button centre, popup capped 8pt above the glass bar's real top edge
         let stride: CGFloat = 36
         let up = -translation.height
         guard count > 0, abs(translation.width) <= 110,
@@ -1503,7 +1492,7 @@ struct PlayerView: View {
         // running off the top of the screen); rows are 32pt
         // with 4pt spacing, matching hold-drag geometry.
         // Capped 8pt above the glass bar's REAL top edge
-        // (bar is 118/146 tall; the old 110/138 estimate put
+        // (bar is 90/110 tall; the old estimate put
         // the popup's bottom rows behind the bar in landscape,
         // unreachable). In landscape the bar also hides while
         // this popup is open (see controls), so nothing can
