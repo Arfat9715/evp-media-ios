@@ -1,4 +1,5 @@
 import AVFoundation
+import UIKit
 import Foundation
 import Photos
 import SwiftUI
@@ -39,12 +40,24 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         // Refresh automatically when videos are added to / removed from
         // Photos while the app is running.
         PHPhotoLibrary.shared().register(self)
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.willEnterForegroundNotification,
+            object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in await self?.reload() }
+        }
     }
 
     deinit { PHPhotoLibrary.shared().unregisterChangeObserver(self) }
 
     nonisolated func photoLibraryDidChange(_ changeInstance: PHChange) {
-        Task { @MainActor in await self.reload() }
+        // Reload now and again shortly after: media added while the app
+        // is open (e.g. uploaded to the simulator) sometimes lands in
+        // Photos a moment after the change notification.
+        Task { @MainActor in
+            await self.reload()
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            await self.reload()
+        }
     }
 
     // MARK: - Permission

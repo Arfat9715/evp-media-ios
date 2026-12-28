@@ -10,7 +10,8 @@ struct PlayerView: View {
 
     @State private var controlsVisible = true
     @State private var locked = false
-    @State private var isLandscape = false
+    @State private var manualOrientation = false
+    @State private var didAutoOrient = false
     @State private var showAudio = false
     @State private var showSubtitles = false
     @State private var showSpeed = false
@@ -32,22 +33,23 @@ struct PlayerView: View {
     var body: some View {
         GeometryReader { geo in
         let compact = geo.size.width < 560
+        let landscape = geo.size.width > geo.size.height
         ZStack {
             Color.black.ignoresSafeArea()
             VLCPlayerSurface(controller: controller)
                 .ignoresSafeArea()
-            gestureLayer
+            gestureLayer(width: geo.size.width)
             if locked {
                 VStack {
                     Spacer()
-                    GlassCircleButton(icon: "lock-open", size: 54, iconSize: 24) {
+                    GlassCircleButton(icon: "lock-open", size: 46, iconSize: 20) {
                         locked = false
                         showControls()
                     }
                     .padding(.bottom, 36)
                 }
             } else if controlsVisible {
-                controls(compact: compact)
+                controls(compact: compact, landscape: landscape)
                     .transition(.opacity)
             }
             if let gestureLabel {
@@ -101,6 +103,12 @@ struct PlayerView: View {
             controller.stop()
             setOrientation(.portrait)
         }
+        .onChange(of: controller.isPlaying) { _, playing in
+            if !playing { showControls() }  // pause/end: controls return, stay
+        }
+        .onChange(of: controller.videoAspect) { _, aspect in
+            autoOrient(aspect: aspect)
+        }
         .sheet(isPresented: $showAudio) { audioSheet }
         .sheet(isPresented: $showSubtitles) { subtitleSheet }
         .sheet(isPresented: $showSpeed) { speedSheet }
@@ -109,24 +117,24 @@ struct PlayerView: View {
 
     // MARK: - Controls (no logo over video, no Settings button)
 
-    private func controls(compact: Bool) -> some View {
+    private func controls(compact: Bool, landscape: Bool) -> some View {
         VStack(spacing: 0) {
             HStack(alignment: .top, spacing: compact ? 8 : 12) {
-                GlassCircleButton(icon: "caret-left", size: compact ? 42 : 46) { dismiss() }
+                GlassCircleButton(icon: "caret-left", size: compact ? 36 : 40) { dismiss() }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(item.title).font(.headline.bold()).foregroundStyle(.white)
-                        .lineLimit(1).truncationMode(.tail)
+                    Text(item.title).font(.subheadline.bold()).foregroundStyle(.white)
+                        .lineLimit(2).truncationMode(.tail)
                     Text("\(item.formatBadge) · \(item.folderName)")
                         .font(.caption).foregroundStyle(.white.opacity(0.75))
                         .lineLimit(1).truncationMode(.tail)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 14).padding(.vertical, 9)
+                .padding(.horizontal, 10).padding(.vertical, 7)
                 .liquidGlass(cornerRadius: 22)
                 .layoutPriority(0)
                 // Rotate sits beside Lock, as approved.
-                GlassCircleButton(icon: "arrows-clockwise", size: compact ? 42 : 46) { toggleOrientation() }
-                GlassCircleButton(icon: "lock", size: compact ? 42 : 46) {
+                GlassCircleButton(icon: "arrows-clockwise", size: compact ? 36 : 40) { toggleOrientation(landscape: landscape) }
+                GlassCircleButton(icon: "lock", size: compact ? 36 : 40) {
                     locked = true
                     controlsVisible = false
                 }
@@ -140,10 +148,10 @@ struct PlayerView: View {
                     }
                     ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
                 } label: {
-                    PhIcon(name: "dots-three-vertical", size: 21)
+                    PhIcon(name: "dots-three-vertical", size: 18)
                         .foregroundStyle(.white)
-                        .frame(width: compact ? 42 : 46, height: compact ? 42 : 46)
-                        .liquidGlass(cornerRadius: 23)
+                        .frame(width: compact ? 36 : 40, height: compact ? 36 : 40)
+                        .liquidGlass(cornerRadius: 20)
                 }
             }
             .padding(.horizontal, compact ? 12 : 16)
@@ -151,13 +159,13 @@ struct PlayerView: View {
 
             Spacer().allowsHitTesting(false)
 
-            HStack(spacing: compact ? 22 : 36) {
+            HStack(spacing: compact ? 18 : 28) {
                 skipButton(icon: "rewind", delta: -seekStep, compact: compact)
                 Button { controller.togglePlay(); showControls() } label: {
-                    PhIcon(name: controller.isPlaying ? "pause" : "play", size: compact ? 30 : 34)
+                    PhIcon(name: controller.isPlaying ? "pause" : "play", size: compact ? 24 : 28)
                         .foregroundStyle(.white)
-                        .frame(width: compact ? 68 : 78, height: compact ? 68 : 78)
-                        .liquidGlass(cornerRadius: compact ? 34 : 39, tint: EVPTheme.orange)
+                        .frame(width: compact ? 56 : 64, height: compact ? 56 : 64)
+                        .liquidGlass(cornerRadius: compact ? 28 : 32, tint: EVPTheme.orange)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -166,7 +174,7 @@ struct PlayerView: View {
 
             Spacer().allowsHitTesting(false)
 
-            bottomCapsule(compact: compact)
+            bottomCapsule(compact: compact, landscape: landscape)
                 .padding(.horizontal, compact ? 12 : 16)
                 .padding(.bottom, 14)
         }
@@ -176,19 +184,19 @@ struct PlayerView: View {
     private func skipButton(icon: String, delta: TimeInterval, compact: Bool) -> some View {
         Button { controller.skip(by: delta); showControls() } label: {
             VStack(spacing: 1) {
-                PhIcon(name: icon, size: compact ? 21 : 24)
+                PhIcon(name: icon, size: compact ? 18 : 20)
                 Text("\(Int(seekStep))s").font(.caption2.bold())
             }
             .foregroundStyle(.white)
-            .frame(width: compact ? 54 : 62, height: compact ? 54 : 62)
-            .liquidGlass(cornerRadius: compact ? 27 : 31, tint: EVPTheme.orange.opacity(0.6))
+            .frame(width: compact ? 46 : 52, height: compact ? 46 : 52)
+            .liquidGlass(cornerRadius: compact ? 23 : 26, tint: EVPTheme.orange.opacity(0.6))
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
     }
 
-    private func bottomCapsule(compact: Bool) -> some View {
-        VStack(spacing: 10) {
+    private func bottomCapsule(compact: Bool, landscape: Bool) -> some View {
+        VStack(spacing: 8) {
             HStack(spacing: 10) {
                 Text(formatTime(controller.currentTime))
                     .font(.caption.bold()).foregroundStyle(.white)
@@ -219,14 +227,11 @@ struct PlayerView: View {
                                label: String(format: "%.2gx", controller.rate),
                                active: controller.rate != 1, expand: true) { showSpeed = true }
                 }
-                HStack(spacing: 10) {
-                    PhIcon(name: "speaker-high", size: 18).foregroundStyle(.white.opacity(0.8))
-                    Slider(value: Binding(get: { Double(controller.volume) },
-                                          set: { controller.setVolume(Float($0)) }),
-                           in: 0...1)
-                        .tint(.white)
-                    GlassCircleButton(icon: isLandscape ? "corners-in" : "corners-out",
-                                      size: 40, iconSize: 18) { toggleOrientation() }
+                // No volume slider: side-slide gesture controls volume.
+                HStack(spacing: 8) {
+                    Spacer()
+                    GlassCircleButton(icon: landscape ? "corners-in" : "corners-out",
+                                      size: 32, iconSize: 15) { toggleOrientation(landscape: landscape) }
                 }
             } else {
                 HStack(spacing: 10) {
@@ -241,20 +246,14 @@ struct PlayerView: View {
                                label: String(format: "%.2gx", controller.rate),
                                active: controller.rate != 1, expand: false) { showSpeed = true }
                     Spacer(minLength: 8)
-                    PhIcon(name: "speaker-high", size: 18).foregroundStyle(.white.opacity(0.8))
-                    Slider(value: Binding(get: { Double(controller.volume) },
-                                          set: { controller.setVolume(Float($0)) }),
-                           in: 0...1)
-                        .frame(width: 120)
-                        .tint(.white)
-                    GlassCircleButton(icon: isLandscape ? "corners-in" : "corners-out",
-                                      size: 42, iconSize: 19) { toggleOrientation() }
+                    GlassCircleButton(icon: landscape ? "corners-in" : "corners-out",
+                                      size: 34, iconSize: 16) { toggleOrientation(landscape: landscape) }
                 }
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
+        .padding(.horizontal, 14).padding(.vertical, 10)
         .frame(maxWidth: .infinity)
-        .liquidGlass(cornerRadius: 30)
+        .liquidGlass(cornerRadius: 26)
     }
 
     private var selectedAudioShort: String {
@@ -265,15 +264,15 @@ struct PlayerView: View {
                             action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                PhIcon(name: icon, size: 17)
-                Text(label).font(.subheadline.bold())
+                PhIcon(name: icon, size: 15)
+                Text(label).font(.footnote.bold())
                     .lineLimit(1).minimumScaleFactor(0.75)
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 12)
             .frame(maxWidth: expand ? .infinity : nil)
-            .frame(height: 38)
-            .liquidGlass(cornerRadius: 19, tint: active ? EVPTheme.orange : nil)
+            .frame(height: 32)
+            .liquidGlass(cornerRadius: 16, tint: active ? EVPTheme.orange : nil)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -371,66 +370,59 @@ struct PlayerView: View {
     }
 
     // MARK: - Gestures
+    // UIKit recognizers: SwiftUI SpatialTapGesture + simultaneous drag
+    // swallowed single taps in testing (controls never came back).
+    // Single tap fires immediately; double tap also re-shows controls,
+    // so the net result is always visible controls after a double tap.
 
-    private var gestureLayer: some View {
-        GeometryReader { geo in
-            Color.clear
-                .contentShape(Rectangle())
-                .gesture(
-                    SpatialTapGesture(count: 2).onEnded { value in
-                        guard gesturesEnabled, !locked else { return }
-                        if value.location.x < geo.size.width / 3 {
-                            controller.skip(by: -seekStep)
-                            flashLabel("−\(Int(seekStep))s")
-                        } else if value.location.x > geo.size.width * 2 / 3 {
-                            controller.skip(by: seekStep)
-                            flashLabel("+\(Int(seekStep))s")
-                        } else {
-                            controller.togglePlay()
-                        }
-                        showControls()
-                    }
-                    .exclusively(before: SpatialTapGesture(count: 1).onEnded { _ in
-                        guard !locked else { return }
-                        if controlsVisible {
-                            hideTask?.cancel()
-                            withAnimation(.easeOut(duration: 0.25)) { controlsVisible = false }
-                        } else {
-                            withAnimation(.easeOut(duration: 0.25)) { showControls() }
-                        }
-                    })
-                )
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 24)
-                        .onChanged { value in
-                            guard gesturesEnabled, !locked else { return }
-                            let dx = value.translation.width
-                            let dy = value.translation.height
-                            if abs(dx) > abs(dy) * 1.4 {
-                                let delta = Double(dx) / 8
-                                flashLabel("\(delta >= 0 ? "+" : "")\(Int(delta))s · \(formatTime(controller.currentTime + delta))")
-                            } else if value.startLocation.x < geo.size.width / 2 {
-                                let brightness = min(max(UIScreen.main.brightness - dy / 600, 0.05), 1)
-                                UIScreen.main.brightness = brightness
-                                flashLabel("Brightness \(Int(brightness * 100))%")
-                            } else {
-                                let volume = min(max(controller.volume - Float(dy) / 400, 0), 1)
-                                controller.setVolume(volume)
-                                flashLabel("Volume \(Int(volume * 100))%")
-                            }
-                        }
-                        .onEnded { value in
-                            guard gesturesEnabled, !locked else { return }
-                            let dx = value.translation.width
-                            let dy = value.translation.height
-                            if abs(dx) > abs(dy) * 1.4 {
-                                controller.skip(by: Double(dx) / 8)
-                            }
-                            gestureLabel = nil
-                            showControls()
-                        }
-                )
-        }
+    private func gestureLayer(width: CGFloat) -> some View {
+        PlayerGestureOverlay(
+            onSingleTap: {
+                guard !locked else { return }
+                if controlsVisible {
+                    hideTask?.cancel()
+                    withAnimation(.easeOut(duration: 0.25)) { controlsVisible = false }
+                } else {
+                    withAnimation(.easeOut(duration: 0.25)) { showControls() }
+                }
+            },
+            onDoubleTap: { x in
+                guard gesturesEnabled, !locked else { return }
+                if x < width / 3 {
+                    controller.skip(by: -seekStep)
+                    flashLabel("-\(Int(seekStep))s")
+                } else if x > width * 2 / 3 {
+                    controller.skip(by: seekStep)
+                    flashLabel("+\(Int(seekStep))s")
+                } else {
+                    controller.togglePlay()
+                }
+                showControls()
+            },
+            onPanChanged: { translation, startX in
+                guard gesturesEnabled, !locked else { return }
+                let dx = translation.width, dy = translation.height
+                if abs(dx) > abs(dy) * 1.4 {
+                    let delta = Double(dx) / 8
+                    flashLabel("\(delta >= 0 ? "+" : "")\(Int(delta))s - \(formatTime(controller.currentTime + delta))")
+                } else if startX < width / 2 {
+                    let brightness = min(max(UIScreen.main.brightness - dy / 600, 0.05), 1)
+                    UIScreen.main.brightness = brightness
+                    flashLabel("Brightness \(Int(brightness * 100))%")
+                } else {
+                    let volume = min(max(controller.volume - Float(dy) / 400, 0), 1)
+                    controller.setVolume(volume)
+                    flashLabel("Volume \(Int(volume * 100))%")
+                }
+            },
+            onPanEnded: { translation in
+                guard gesturesEnabled, !locked else { return }
+                if abs(translation.width) > abs(translation.height) * 1.4 {
+                    controller.skip(by: Double(translation.width) / 8)
+                }
+                gestureLabel = nil
+                showControls()
+            })
     }
 
     // MARK: - Helpers
@@ -439,7 +431,7 @@ struct PlayerView: View {
         controlsVisible = true
         hideTask?.cancel()
         hideTask = Task {
-            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
             if !Task.isCancelled, controller.isPlaying, !locked {
                 withAnimation(.easeOut(duration: 0.3)) { controlsVisible = false }
             }
@@ -461,10 +453,19 @@ struct PlayerView: View {
         showToast(ok ? "Screenshot saved to Photos" : "Could not save screenshot")
     }
 
-    private func toggleOrientation() {
-        isLandscape.toggle()
-        setOrientation(isLandscape ? .landscapeRight : .portrait)
+    private func toggleOrientation(landscape: Bool) {
+        manualOrientation = true
+        setOrientation(landscape ? .portrait : .landscapeRight)
         showControls()
+    }
+
+    /// Portrait video stays portrait, landscape video goes landscape,
+    /// once, until Arafat rotates manually.
+    private func autoOrient(aspect: CGFloat) {
+        guard !manualOrientation, !didAutoOrient, aspect > 0 else { return }
+        didAutoOrient = true
+        if aspect > 1.15 { setOrientation(.landscapeRight) }
+        else if aspect < 0.87 { setOrientation(.portrait) }
     }
 
     private func setOrientation(_ orientation: UIInterfaceOrientationMask) {
@@ -510,5 +511,64 @@ struct SeekBar: View {
             )
         }
         .frame(height: 28)
+    }
+}
+
+/// Transparent UIKit gesture surface under the SwiftUI controls.
+struct PlayerGestureOverlay: UIViewRepresentable {
+    var onSingleTap: () -> Void
+    var onDoubleTap: (CGFloat) -> Void
+    var onPanChanged: (CGSize, CGFloat) -> Void
+    var onPanEnded: (CGSize) -> Void
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        let single = UITapGestureRecognizer(target: context.coordinator,
+                                            action: #selector(Coordinator.single(_:)))
+        let double = UITapGestureRecognizer(target: context.coordinator,
+                                            action: #selector(Coordinator.double(_:)))
+        double.numberOfTapsRequired = 2
+        let pan = UIPanGestureRecognizer(target: context.coordinator,
+                                         action: #selector(Coordinator.pan(_:)))
+        view.addGestureRecognizer(single)
+        view.addGestureRecognizer(double)
+        view.addGestureRecognizer(pan)
+        return view
+    }
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.parent = self
+    }
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    final class Coordinator: NSObject {
+        var parent: PlayerGestureOverlay
+        private var panStartX: CGFloat = 0
+        init(parent: PlayerGestureOverlay) { self.parent = parent }
+
+        @objc func single(_ recognizer: UITapGestureRecognizer) {
+            parent.onSingleTap()
+        }
+        @objc func double(_ recognizer: UITapGestureRecognizer) {
+            parent.onDoubleTap(recognizer.location(in: recognizer.view).x)
+        }
+        @objc func pan(_ recognizer: UIPanGestureRecognizer) {
+            let t = recognizer.translation(in: recognizer.view)
+            let size = CGSize(width: t.x, height: t.y)
+            switch recognizer.state {
+            case .began:
+                panStartX = recognizer.location(in: recognizer.view).x
+            case .changed:
+                if max(abs(t.x), abs(t.y)) > 24 {
+                    parent.onPanChanged(size, panStartX)
+                }
+            case .ended, .cancelled:
+                if max(abs(t.x), abs(t.y)) > 24 {
+                    parent.onPanEnded(size)
+                }
+            default:
+                break
+            }
+        }
     }
 }

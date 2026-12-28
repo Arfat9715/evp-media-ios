@@ -37,6 +37,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     @Published var rate: Float = 1.0
     @Published var volume: Float = 1.0
     @Published var isReady = false
+    @Published var videoAspect: CGFloat = 0
 
     let player = VLCMediaPlayer()
     private let url: URL
@@ -44,6 +45,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     private var didStart = false
     private var didApplyPreferences = false
     private var timer: Timer?
+    private weak var surfaceView: UIView?
     var onProgress: ((TimeInterval, TimeInterval) -> Void)?
 
     init(url: URL, resumeAt: TimeInterval) {
@@ -63,9 +65,19 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     /// Called once the video surface view exists (drawable must be set
     /// before play, or libVLC has nowhere to draw).
     func attachSurface(_ view: UIView) {
+        surfaceView = view
         guard player.drawable == nil else { return }
         player.drawable = view
         start()
+    }
+
+    /// Rotation/resize left a persistent black screen: libVLC keeps the
+    /// old vout size. Re-attaching the drawable restarts vout at the new
+    /// bounds; playback position continues.
+    func refreshSurface() {
+        guard let view = surfaceView, player.drawable != nil else { return }
+        player.drawable = nil
+        player.drawable = view
     }
 
     private func start() {
@@ -90,6 +102,11 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         if ms >= 0, player.state != .stopped { currentTime = TimeInterval(ms) / 1000 }
         if let length = player.media?.length.intValue, length > 0 {
             totalTime = TimeInterval(length) / 1000
+        }
+        let size = player.videoSize
+        if size.width > 0, size.height > 0 {
+            let aspect = size.width / size.height
+            if abs(aspect - videoAspect) > 0.01 { videoAspect = aspect }
         }
         if isPlaying { onProgress?(currentTime, totalTime) }
     }
@@ -266,15 +283,28 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
 /// this the picture stays in a small box at the top on rotation/resize.
 final class VLCSurfaceView: UIView {
     var onFirstLayout: (() -> Void)?
+    var onResize: (() -> Void)?
+    private var lastSize: CGSize = .zero
+    private var resizeWork: DispatchWorkItem?
     override func layoutSubviews() {
         super.layoutSubviews()
         for subview in subviews {
             subview.frame = bounds
             subview.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         }
-        if bounds.width > 0, bounds.height > 0, let onFirstLayout {
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        if let onFirstLayout {
             self.onFirstLayout = nil
+            lastSize = bounds.size
             onFirstLayout()
+            return
+        }
+        if abs(bounds.width - lastSize.width) > 1 || abs(bounds.height - lastSize.height) > 1 {
+            lastSize = bounds.size
+            resizeWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in self?.onResize?() }
+            resizeWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
         }
     }
 }
@@ -285,6 +315,7 @@ struct VLCPlayerSurface: UIViewRepresentable {
         let view = VLCSurfaceView()
         view.backgroundColor = .black
         view.onFirstLayout = { [weak controller, weak view] in if let view { controller?.attachSurface(view) } }
+        view.onResize = { [weak controller] in controller?.refreshSurface() }
         return view
     }
     func updateUIView(_ uiView: VLCSurfaceView, context: Context) {
