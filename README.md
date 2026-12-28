@@ -1,3 +1,5 @@
+![EVP Media demo](docs/demo.gif)
+
 <div align="center">
 
 <img src="docs/logo.png" alt="EVP Media bucket logo" width="150" />
