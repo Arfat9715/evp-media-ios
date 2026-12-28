@@ -472,6 +472,24 @@ struct SettingsView: View {
                 Text("patreon.com/c/MohammadArafat")
                     .font(.caption).foregroundStyle(.white.opacity(0.55))
                     .fixedSize(horizontal: false, vertical: true)
+                Link(destination: URL(string: "https://nowpayments.io/donation/evpmedia")!) {
+                    HStack(spacing: 8) {
+                        PhIcon(name: "heart", size: 18)
+                        Text("Donate with Crypto").bold()
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 12)
+                    .background(.white.opacity(0.14),
+                                in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(EVPTheme.orange.opacity(0.65), lineWidth: 1))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                Text("300+ cryptocurrencies · nowpayments.io/donation/evpmedia")
+                    .font(.caption).foregroundStyle(.white.opacity(0.55))
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Divider().overlay(.black.opacity(0.18))

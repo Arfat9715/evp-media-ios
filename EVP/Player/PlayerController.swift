@@ -712,15 +712,40 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         // Index 0 in both lists is libVLC's fake "Disabled" track — skip it.
         let audioNames = (player.audioTrackNames as? [String]) ?? []
         let audioIndexes = (player.audioTrackIndexes as? [NSNumber]) ?? []
-        // Dedupe by track index (libVLC can report the same
-        // single track twice, e.g. two "Stereo" rows); filter
-        // the fake Disabled entry by its -1 index instead of
-        // position, so a real first track is never dropped.
+        // Dedupe by name + index: v11 still showed two
+        // "Stereo" rows for one track, so libVLC reports the
+        // duplicate under a *different* index and index-only
+        // dedupe cannot collapse it. A repeated generic
+        // channel-layout name ("Stereo", "Mono", ...) is the
+        // same track reported again — keep only the first.
+        // Real dual audio stays distinct: tracks with
+        // different names (English / Espanol) are all kept,
+        // and even same-named non-generic tracks (e.g. two
+        // "English", main + commentary) are kept, numbered.
+        // The fake Disabled entry is filtered by its -1
+        // index instead of position, so a real first track
+        // is never dropped.
+        let genericAudioNames: Set<String> = [
+            "", "stereo", "mono", "surround", "5.1", "7.1",
+            "2.0", "2.1", "audio", "track",
+        ]
         var seenAudioIDs = Set<Int32>()
+        var seenGenericNames = Set<String>()
+        var nameCounts: [String: Int] = [:]
         audioTracks = zip(audioIndexes, audioNames).compactMap {
             let id = $0.0.int32Value
             guard id >= 0, seenAudioIDs.insert(id).inserted else { return nil }
-            return AudioTrackOption(id: id, name: $0.1)
+            let name = $0.1.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = name.lowercased()
+                .split(separator: " ").joined(separator: " ")
+            if genericAudioNames.contains(key) {
+                guard seenGenericNames.insert(key).inserted else { return nil }
+                return AudioTrackOption(id: id, name: name)
+            }
+            let count = (nameCounts[key] ?? 0) + 1
+            nameCounts[key] = count
+            return AudioTrackOption(
+                id: id, name: count > 1 ? "\(name) \(count)" : name)
         }
         let currentAudio = player.currentAudioTrackIndex
         if let desiredAudioID, audioTracks.contains(where: { $0.id == desiredAudioID }) {

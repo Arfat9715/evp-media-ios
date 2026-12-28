@@ -177,6 +177,9 @@ struct LibraryView: View {
     @State private var importRequest: ImportRequest?
     @State private var sortNewest = true
     @State private var libraryToast: String?
+    /// Home donation card can be dismissed for good — it must
+    /// never annoy. Full text lives in Settings > About.
+    @AppStorage("evp.donationCardDismissed") private var donationCardDismissed = false
     @FocusState private var searchFocused: Bool
 
     private var filtered: [VideoItem] {
@@ -201,6 +204,7 @@ struct LibraryView: View {
                 }
                 searchBar
                 if search.isEmpty { downloadFileOptions }
+                if search.isEmpty, !donationCardDismissed { donationCard }
                 if search.isEmpty, !store.folders.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
                         SectionHeader(title: tr("Folders", appLanguage))
@@ -270,6 +274,7 @@ struct LibraryView: View {
             }
         }
         .animation(EVPAnimation.spring, value: libraryToast)
+        .animation(EVPAnimation.spring, value: donationCardDismissed)
         .navigationTitle("")
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { Task { await store.reload() } }
@@ -356,6 +361,61 @@ struct LibraryView: View {
                     icon: { PhIcon(name: "playlist", size: 18) }
             }
         }
+    }
+
+    /// Small, quiet donation card on Library home. EVP is free
+    /// and open source with no income; the only money asked for
+    /// is the store publishing fees (App Store $99/year, Play
+    /// Store $25 once) so everyone can install it easily.
+    /// One tap on ✕ hides it permanently.
+    private var donationCard: some View {
+        HStack(spacing: 12) {
+            PhIcon(name: "heart", size: 18)
+                .foregroundStyle(.white)
+                .frame(width: 38, height: 38)
+                .background(EVPTheme.orange.gradient,
+                            in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Help publish EVP Media")
+                    .font(.subheadline.bold()).foregroundStyle(.white)
+                    .lineLimit(1).minimumScaleFactor(0.85)
+                Text("Free & open source. Donate for the App Store ($99/yr) & Play Store ($25) fees.")
+                    .font(.caption).foregroundStyle(.white.opacity(0.65))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(spacing: 6) {
+                Link(destination: URL(string: "https://www.patreon.com/c/MohammadArafat")!) {
+                    Text("Donate")
+                        .font(.subheadline.bold()).foregroundStyle(.white)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(EVPTheme.orange.gradient, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                Link(destination: URL(string: "https://nowpayments.io/donation/evpmedia")!) {
+                    Text("Crypto")
+                        .font(.subheadline.bold()).foregroundStyle(.white)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(.white.opacity(0.14), in: Capsule())
+                        .overlay(Capsule().strokeBorder(EVPTheme.orange.opacity(0.65), lineWidth: 1))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            .fixedSize()
+            Button { donationCardDismissed = true } label: {
+                PhIcon(name: "x", size: 14)
+                    .foregroundStyle(.white.opacity(0.5))
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Hide donation card")
+        }
+        .padding(14)
+        .liquidGlass(cornerRadius: 20)
+        .transition(.opacity.combined(with: .scale(scale: 0.96)))
     }
 
     /// Downloads / Files options sit at the TOP of Library home,

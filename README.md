@@ -274,6 +274,9 @@ everyone.
 **[Donate on Patreon →](https://www.patreon.com/c/MohammadArafat)**
 (patreon.com/c/MohammadArafat)
 
+**[Donate with crypto →](https://nowpayments.io/donation/evpmedia)**
+(300+ cryptocurrencies via NOWPayments)
+
 ## Contributing & testing
 
 EVP Media improves gradually, with help from the community — like Linux.
