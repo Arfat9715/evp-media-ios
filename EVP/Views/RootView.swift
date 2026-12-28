@@ -178,7 +178,7 @@ struct RootView: View {
     /// Small native-style first-open dialog: just Allow / Don't Allow.
     private var permissionDialog: some View {
         ZStack {
-            Color.black.opacity(0.55).ignoresSafeArea()
+            Color.black.opacity(0.25).ignoresSafeArea()
             VStack(spacing: 0) {
                 Image("BucketLogo").renderingMode(.original).resizable().scaledToFit()
                     .frame(width: 54, height: 54)

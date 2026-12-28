@@ -214,7 +214,7 @@ struct PlayerView: View {
                 // the menu is open. Tapping anywhere outside the
                 // card (including on the three-dot button itself)
                 // closes it and restarts the auto-hide timer.
-                Color.black.opacity(0.28)
+                Color.black.opacity(0.12)
                     .frame(width: fullSize.width, height: fullSize.height)
                     .contentShape(Rectangle())
                     .onTapGesture { closeMoreMenu() }
@@ -230,7 +230,7 @@ struct PlayerView: View {
             if (showInfo || showEqualizer || showSleepTimer), !locked {
                 // Info / Equalizer / Sleep: small glass cards like
                 // the three-dot menu, never a big sheet window.
-                Color.black.opacity(0.28)
+                Color.black.opacity(0.12)
                     .frame(width: fullSize.width, height: fullSize.height)
                     .contentShape(Rectangle())
                     .onTapGesture { closeCardPopups() }
@@ -440,7 +440,10 @@ struct PlayerView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .frame(minHeight: compact ? EVPMetrics.topButtonCompact : EVPMetrics.topButton)
-                .liquidGlass(cornerRadius: (compact ? EVPMetrics.topButtonCompact : EVPMetrics.topButton) / 2)
+                // No black box/pill behind the title at the top
+                // edge: the text floats over the video (shadow
+                // only, for readability on bright frames).
+                .shadow(color: .black.opacity(0.55), radius: 6, y: 2)
                 .layoutPriority(0)
                 // Rotate sits beside Lock, as approved.
                 GlassCircleButton(icon: "arrows-clockwise", size: compact ? EVPMetrics.topButtonCompact : EVPMetrics.topButton,
@@ -764,10 +767,10 @@ struct PlayerView: View {
         Button(action: action) {
             PhIcon(name: icon, size: compact ? 20 : 22)
                 .foregroundStyle(.white)
-                .frame(width: compact ? 42 : 46, height: compact ? 42 : 46)
-                .liquidGlass(cornerRadius: compact ? 21 : 23,
+                .frame(width: compact ? 40 : 46, height: compact ? 40 : 46)
+                .liquidGlass(cornerRadius: compact ? 20 : 23,
                              tint: EVPTheme.orange.opacity(0.6))
-                .frame(width: 52, height: 52)
+                .frame(width: compact ? 44 : 52, height: compact ? 44 : 52)
                 .contentShape(Circle())
                 .opacity(enabled ? 1 : 0.35)
         }
@@ -794,37 +797,47 @@ struct PlayerView: View {
         showControls()
     }
 
-    /// Bottom transport row inside the capsule: previous video,
-    /// play/pause, next video centred, fullscreen at the trailing
-    /// edge. This is the one primary controller; the top bar
-    /// keeps back/title/rotate/lock/menu only. -10/+10 seconds
-    /// live on double-tap left/right, not here.
+    /// ONE controller line: the round Audio / CC buttons, then
+    /// previous / play-pause / next, then the round Speed
+    /// button — all on the same row, never a separate row
+    /// underneath. -10/+10 seconds live on double-tap
+    /// left/right, not here. Compact sizes keep all six round
+    /// controls inside a portrait phone's width.
     private func controllerRow(compact: Bool, landscape: Bool) -> some View {
-        ZStack {
-            HStack(spacing: 20) {
-                queueButton(icon: "skip-back", enabled: hasPrevious,
-                            label: "Previous video", compact: compact) {
-                    goPrevious()
-                }
-                Button { controller.togglePlay(); showControls() } label: {
-                    PhIcon(name: controller.isPlaying ? "pause" : "play",
-                           size: compact ? 22 : 24)
-                        .foregroundStyle(.white)
-                        .frame(width: compact ? 48 : 52, height: compact ? 48 : 52)
-                        .liquidGlass(cornerRadius: compact ? 24 : 26, tint: EVPTheme.orange)
-                        .frame(width: 56, height: 56)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(GlassPressStyle())
-                .accessibilityLabel(controller.isPlaying ? "Pause" : "Play")
-                .elasticDrag(maxOffset: 11)
-                queueButton(icon: "skip-forward", enabled: hasNext,
-                            label: "Next video", compact: compact) {
-                    goNext()
-                }
+        HStack(spacing: compact ? 7 : 16) {
+            pillButton(kind: .audio, icon: "speaker-high",
+                       label: "Audio", active: false,
+                       expand: false, compact: compact) { togglePopup(.audio) }
+            pillButton(kind: .subtitles, icon: "closed-captioning",
+                       label: controller.selectedSubtitleID == nil ? "CC Off" : "CC On",
+                       active: controller.selectedSubtitleID != nil,
+                       expand: false, compact: compact) { togglePopup(.subtitles) }
+            queueButton(icon: "skip-back", enabled: hasPrevious,
+                        label: "Previous video", compact: compact) {
+                goPrevious()
             }
-            .frame(maxWidth: .infinity, alignment: .center)
+            Button { controller.togglePlay(); showControls() } label: {
+                PhIcon(name: controller.isPlaying ? "pause" : "play",
+                       size: compact ? 22 : 24)
+                    .foregroundStyle(.white)
+                    .frame(width: compact ? 48 : 52, height: compact ? 48 : 52)
+                    .liquidGlass(cornerRadius: compact ? 24 : 26, tint: EVPTheme.orange)
+                    .frame(width: compact ? 50 : 56, height: compact ? 50 : 56)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(GlassPressStyle())
+            .accessibilityLabel(controller.isPlaying ? "Pause" : "Play")
+            .elasticDrag(maxOffset: 11)
+            queueButton(icon: "skip-forward", enabled: hasNext,
+                        label: "Next video", compact: compact) {
+                goNext()
+            }
+            pillButton(kind: .speed, icon: "gauge",
+                       label: String(format: "%.2gx", controller.rate),
+                       active: controller.rate != 1,
+                       expand: false, compact: compact) { togglePopup(.speed) }
         }
+        .frame(maxWidth: .infinity, alignment: .center)
     }
 
     private func bottomCapsule(compact: Bool, landscape: Bool, insets: EdgeInsets) -> some View {
@@ -858,37 +871,6 @@ struct PlayerView: View {
                 .accessibilityLabel("Fullscreen")
             }
             controllerRow(compact: compact, landscape: landscape)
-            if compact {
-                // Portrait: pills share the width equally, volume on its own
-                // row — nothing can overflow or stretch vertically.
-                HStack(spacing: 8) {
-                    pillButton(kind: .audio, icon: "speaker-high",
-                               label: selectedAudioShort == "—" ? "Audio" : selectedAudioShort,
-                               active: false, expand: true) { togglePopup(.audio) }
-                    pillButton(kind: .subtitles, icon: "closed-captioning",
-                               label: controller.selectedSubtitleID == nil ? "CC Off" : "CC On",
-                               active: controller.selectedSubtitleID != nil,
-                               expand: true) { togglePopup(.subtitles) }
-                    pillButton(kind: .speed, icon: "gauge",
-                               label: String(format: "%.2gx", controller.rate),
-                               active: controller.rate != 1, expand: true) { togglePopup(.speed) }
-                }
-                // No volume slider: side-slide gesture controls volume.
-                // Fullscreen sits in the controller row above.
-            } else {
-                HStack(spacing: 10) {
-                    pillButton(kind: .audio, icon: "speaker-high",
-                               label: "Audio · \(selectedAudioShort)",
-                               active: false, expand: true) { togglePopup(.audio) }
-                    pillButton(kind: .subtitles, icon: "closed-captioning",
-                               label: controller.selectedSubtitleID == nil ? "CC · Off" : "CC · On",
-                               active: controller.selectedSubtitleID != nil,
-                               expand: true) { togglePopup(.subtitles) }
-                    pillButton(kind: .speed, icon: "gauge",
-                               label: String(format: "%.2gx", controller.rate),
-                               active: controller.rate != 1, expand: true) { togglePopup(.speed) }
-                }
-            }
         }
         .padding(.horizontal, EVPMetrics.barPadding).padding(.vertical, compact ? 6 : 12)
         .frame(maxWidth: .infinity)
@@ -896,12 +878,17 @@ struct PlayerView: View {
         // double-tap / vertical swipe starting on its empty
         // areas must still work (they only lived on the surface
         // underneath before, which the capsule blocks).
-        .background { capsuleGestureLayer(insets: insets) }
-        .liquidGlass(cornerRadius: EVPMetrics.barRadius)
-        .contentShape(RoundedRectangle(cornerRadius: EVPMetrics.barRadius, style: .continuous))
+        // No gesture layer on the capsule at all: its double-tap
+        // recognizer could cancel/undo bottom-button taps
+        // (pause appeared dead in v6). Double-tap seek/toggle
+        // lives on the video surface only.
+        // No black box/capsule shape around the bottom edge:
+        // timeline + the one controller line float directly
+        // over the video; only the individual round buttons
+        // carry glass. No elastic drag on the whole area
+        // either: each button squishes on its own, like
+        // individual iPhone controls.
         .allowsHitTesting(true)
-        // No elastic drag on the whole capsule: each button/pill inside
-        // squishes on its own, like individual iPhone controls.
     }
 
     private var selectedAudioShort: String {
@@ -909,30 +896,28 @@ struct PlayerView: View {
     }
 
     private func pillButton(kind: SmallPopup, icon: String, label: String, active: Bool, expand: Bool,
+                            compact: Bool = false,
                             action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 7) {
+            VStack(spacing: 1) {
                 PhIcon(name: icon, size: EVPMetrics.pillIcon)
-                Text(label).font(.system(size: 14, weight: .bold))
-                    .lineLimit(1).minimumScaleFactor(0.72)
+                Text(kind == .speed ? label : (kind == .subtitles ? (controller.selectedSubtitleID == nil ? "Off" : "On") : "Audio"))
+                    .font(.system(size: 9, weight: .bold)).lineLimit(1)
             }
             .foregroundStyle(.white)
-            .padding(.horizontal, 14)
-            .frame(minWidth: expand ? nil : 118)
-            .frame(maxWidth: expand ? .infinity : nil)
-            .frame(height: EVPMetrics.pillHeight)
+            .frame(width: compact ? 44 : 52, height: compact ? 44 : 52)
             .background {
                 // Morph source: the popup card grows out of
                 // this pill, exactly like the three-dot menu.
                 if !popupOpen(kind) {
-                    RoundedRectangle(cornerRadius: EVPMetrics.pillRadius, style: .continuous)
+                    Circle()
                         .fill(.white.opacity(0.08))
                         .matchedGeometryEffect(id: "evp-popup-\(kind)", in: popupNamespace)
                 }
             }
-            .liquidGlass(cornerRadius: EVPMetrics.pillRadius, tint: active ? EVPTheme.orange : nil)
-            .frame(height: 44)  // full iOS hit target, visual pill stays 36
-            .contentShape(Capsule())
+            .liquidGlass(cornerRadius: compact ? 22 : 26, tint: active ? EVPTheme.orange : nil)
+            .frame(width: compact ? 46 : 56, height: compact ? 46 : 56)
+            .contentShape(Circle())
         }
         .buttonStyle(GlassPressStyle())
         .elasticDrag(maxOffset: 10, stretch: 0.04)
@@ -1014,8 +999,8 @@ struct PlayerView: View {
             }
             .liquidGlass(cornerRadius:24)
             .padding(.leading,(compact ? 12:16)+insets.leading).padding(.trailing,(compact ? 12:16)+insets.trailing)
-            // Sit just above bottom capsule (seek+transport+pills)
-            .padding(.bottom,insets.bottom + (compact ? 196 : 188))
+            // Sit just above the timeline + one controller line.
+            .padding(.bottom,insets.bottom + (compact ? 130 : 152))
             .transition(.opacity.combined(with:.scale(scale:0.82,anchor:.bottom)).combined(with:.offset(y:10)))
         }
         .frame(width:fullSize.width,height:fullSize.height)
@@ -1361,7 +1346,7 @@ struct PlayerView: View {
     private func handleSingleTap(_ point: CGPoint, size: CGSize, insets: EdgeInsets) {
         // First tap must not be swallowed just showing the
         // controls: if it lands where a control sits (transport,
-        // Audio/CC/speed pills, top back/rotate/lock), that
+        // round Audio/CC/speed buttons, top back/rotate/lock), that
         // action happens too (after a beat, so a double tap can
         // cancel it). Anywhere else it toggles the controls.
         if showMoreMenu {
@@ -1384,7 +1369,7 @@ struct PlayerView: View {
             // (even between buttons) must never hide the
             // controls — that made bottom buttons feel dead:
             // a near-miss hid everything instead of pressing.
-            if point.y > size.height - insets.bottom - 196
+            if point.y > size.height - insets.bottom - (size.width < 560 ? 132 : 154)
                 || point.y < insets.top + 72 {
                 showControls()
                 return
@@ -1397,32 +1382,42 @@ struct PlayerView: View {
         withAnimation(EVPAnimation.spring) { showControls() }
         let compact = size.width < 560
         let landscape = size.width > size.height
-        // Transport row centre, measured up from the capsule's
-        // bottom edge (14pt screen padding + safe-area inset +
-        // 12pt capsule padding + 36pt pills + 10pt spacing +
-        // half the play button).
+        // The one controller line sits at the capsule's bottom:
+        // Audio / CC / previous / play / next / Speed, all on
+        // that single row. Centre measured up from the bottom
+        // edge (14pt screen padding + safe-area inset + capsule
+        // vertical padding + half the row height).
         let center = CGPoint(
             x: size.width / 2,
-            y: size.height - 14 - insets.bottom - 12 - 36 - 10
-                - (compact ? 24 : 26))
-        let queueOffset: CGFloat = compact ? 63 : 71
-        let pillY = size.height - 14 - insets.bottom - 12 - 18
+            y: size.height - 14 - insets.bottom - (compact ? 6 : 12)
+                - (compact ? 25 : 28))
+        // Button centre offsets from the row centre, matching
+        // controllerRow's widths + spacing in each orientation.
+        let offsets: [CGFloat] = compact
+            ? [-132.5, -79.5, -27.5, 26.5, 80.5, 132.5]      // audio cc prev play next speed
+            : [-176, -104, -34, 36, 106, 176]
+        let centers = offsets.map { center.x + $0 }
         let topY = insets.top + 10 + (compact ? 20 : 22)
         let topStep: CGFloat = (compact ? 40 : 44) + (compact ? 8 : 12)
         let menuX = size.width - (compact ? 12 : 16) - insets.trailing
             - (compact ? 20 : 22)
         let action: (() -> Void)?
-        if abs(point.x - center.x) < 34, abs(point.y - center.y) < 34 {
-            action = { controller.togglePlay(); showControls() }
-        } else if hasPrevious,
-                  abs(point.x - (center.x - queueOffset)) < 30,
-                  abs(point.y - center.y) < 30 {
-            action = { goPrevious() }
-        } else if hasNext,
-                  abs(point.x - (center.x + queueOffset)) < 30,
-                  abs(point.y - center.y) < 30 {
-            action = { goNext() }
-        } else if abs(point.y - (center.y - (compact ? 24 : 26) - 24)) < 24,
+        if abs(point.y - center.y) < (compact ? 28 : 32),
+           let hit = centers.indices.min(by: {
+               abs(point.x - centers[$0]) < abs(point.x - centers[$1])
+           }), abs(point.x - centers[hit]) < (compact ? 26 : 34) {
+            // First tap on the controller line itself: the
+            // round Audio/CC/Speed buttons work exactly like
+            // previous/play/next, on the same row.
+            switch hit {
+            case 0: action = { togglePopup(.audio) }
+            case 1: action = { togglePopup(.subtitles) }
+            case 2: action = hasPrevious ? { goPrevious() } : nil
+            case 3: action = { controller.togglePlay(); showControls() }
+            case 4: action = hasNext ? { goNext() } : nil
+            default: action = { togglePopup(.speed) }
+            }
+        } else if abs(point.y - (center.y - (compact ? 25 : 28) - (compact ? 2 : 10) - 14)) < 24,
                   point.x > size.width - (compact ? 12 : 16) - insets.trailing
                       - EVPMetrics.barPadding - 84 {
             // Fill / Fullscreen beside the timeline, right side:
@@ -1434,17 +1429,6 @@ struct PlayerView: View {
             } else {
                 action = { toggleFill() }
             }
-        } else if abs(point.y - pillY) < 26 {
-            // Audio / CC / speed pills share the width equally
-            // in both orientations: first tap opens the popup.
-            let inner = size.width - 2 * ((compact ? 12 : 16) + EVPMetrics.barPadding)
-                - insets.leading - insets.trailing
-            let third = inner / 3
-            let x = point.x - (compact ? 12 : 16) - insets.leading
-                - EVPMetrics.barPadding
-            if x < third { action = { togglePopup(.audio) } }
-            else if x < third * 2 { action = { togglePopup(.subtitles) } }
-            else { action = { togglePopup(.speed) } }
         } else if abs(point.y - topY) < 28 {
             // Top row: back / rotate / lock / three-dot menu.
             if point.x < (compact ? 12 : 16) + insets.leading + topStep {

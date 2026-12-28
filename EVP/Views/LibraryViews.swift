@@ -93,7 +93,7 @@ struct VideoCard: View {
                                 .font(.caption.bold())
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 8).padding(.vertical, 4)
-                                .background(.black.opacity(0.55), in: Capsule())
+                                .background(.ultraThinMaterial, in: Capsule())
                                 .padding(8)
                         }
                     }

@@ -219,6 +219,10 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
             let aspect = size.width / size.height
             if abs(aspect - videoAspect) > 0.01 { videoAspect = aspect }
         }
+        // Reconcile with engine truth (not while ended/stopped,
+        // where optimistic replay state must survive a tick).
+        if player.state == .playing { isPlaying = true }
+        else if player.state == .paused { isPlaying = false }
         if isPlaying { onProgress?(currentTime, totalTime) }
     }
 
@@ -232,8 +236,24 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
             player.play()
         }
     }
-    func pause() { player.pause() }
-    func togglePlay() { isPlaying ? pause() : play() }
+    func pause() {
+        // Optimistic: icon flips on tap even if libVLC's state
+        // notification is late/missed (that left pause dead in v6:
+        // toggle read a stale isPlaying and called play() again).
+        isPlaying = false
+        player.pause()
+    }
+    func togglePlay() {
+        // Decide from the engine's real state, never only the
+        // published flag.
+        if player.isPlaying || player.state == .playing
+            || player.state == .buffering {
+            pause()
+        } else {
+            isPlaying = true
+            play()
+        }
+    }
 
     /// Rebuild the media and play again (replay after end, or
     /// seek/skip-back from the end). Drawable is re-attached so

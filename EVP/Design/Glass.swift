@@ -64,7 +64,7 @@ struct ElasticDragModifier: ViewModifier {
             .scaleEffect(x: scaleX, y: scaleY, anchor: anchor)
             .offset(offset)
             .simultaneousGesture(
-                DragGesture(minimumDistance: 16)  // remote/real taps drift a few pt; below this the button tap must win
+                DragGesture(minimumDistance: 24)  // remote/real taps drift a few pt; below this the button tap must win
                     .onChanged { value in
                         guard enabled else { return }
                         let t = value.translation
@@ -123,31 +123,28 @@ extension View {
 struct GlassModifier: ViewModifier {
     var cornerRadius: CGFloat = 24
     var tint: Color? = nil
-
     func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if #available(iOS 26.0, *) {
+            // True Liquid Glass: NO opaque/black backing — glassEffect itself
+            // refracts/blurs what is behind (video, library). Tint via glass.
             content
-                .background(tint?.opacity(0.35) ?? Color.black.opacity(0.38))
-                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .glassEffect(tint.map { Glass.regular.tint($0.opacity(0.35)) } ?? .regular, in: shape)
                 .overlay(rim)
-                .shadow(color: .black.opacity(0.30), radius: 16, y: 7)
+                .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
         } else {
+            // Fallback: real blur material only, faint tint, no black fill.
             content
-                .background((tint ?? Color.black).opacity(tint == nil ? 0.42 : 0.28),
-                            in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .background { shape.fill(.ultraThinMaterial) }
+                .background { if let tint { shape.fill(tint.opacity(0.18)) } }
                 .overlay(rim)
-                .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
+                .shadow(color: .black.opacity(0.20), radius: 16, y: 7)
         }
     }
-
     private var rim: some View {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .strokeBorder(
-                LinearGradient(colors: [.black.opacity(0.22), .black.opacity(0.08),
-                                        .black.opacity(0.05), .black.opacity(0.14)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing),
-                lineWidth: 1.2)
+            .strokeBorder(LinearGradient(colors: [.white.opacity(0.35), .white.opacity(0.10), .black.opacity(0.08), .white.opacity(0.18)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 1)
+            .allowsHitTesting(false)
     }
 }
 
