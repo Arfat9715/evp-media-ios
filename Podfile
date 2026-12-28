@@ -7,3 +7,14 @@ target 'EVP' do
   # slice, so the app can be sideloaded onto a real iPhone.
   pod 'MobileVLCKit', '~> 3.7.3'
 end
+
+# MobileVLCKit's podspec still declares iOS 9.0, which Xcode 27 rejects
+# (supported range starts at 15.0). Raise every Pods target to match the
+# app's deployment target (iOS 17.0, see project.yml).
+post_install do |installer|
+  installer.pods_project.targets.each do |target|
+    target.build_configurations.each do |config|
+      config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = '17.0'
+    end
+  end
+end
