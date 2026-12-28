@@ -49,9 +49,20 @@ struct PlayerView: View {
     }
 
     var body: some View {
+        // This GeometryReader stays INSIDE the safe area on
+        // purpose: ignoring the safe area makes its insets read
+        // zero, so controls slid up under the status bar
+        // (time/charge) and Dynamic Island. Real insets come
+        // from here; the full physical screen size is the safe
+        // size plus those insets, and the stack is offset back
+        // to the screen corner so the video stays edge to edge.
         GeometryReader { geo in
-        let compact = geo.size.width < 560
-        let landscape = geo.size.width > geo.size.height
+        let insets = geo.safeAreaInsets
+        let fullSize = CGSize(
+            width: geo.size.width + insets.leading + insets.trailing,
+            height: geo.size.height + insets.top + insets.bottom)
+        let compact = fullSize.width < 560
+        let landscape = fullSize.width > fullSize.height
         ZStack {
             Color.black
             // Video surface is always the full physical screen,
@@ -59,8 +70,8 @@ struct PlayerView: View {
             // are an overlay on top of it, never a layout sibling
             // that can shrink or move the picture on rotate.
             VLCPlayerSurface(controller: controller)
-                .frame(width: geo.size.width, height: geo.size.height)
-            gestureLayer(size: geo.size)
+                .frame(width: fullSize.width, height: fullSize.height)
+            gestureLayer(size: fullSize, insets: insets)
             if locked {
                 VStack {
                     Spacer()
@@ -68,10 +79,10 @@ struct PlayerView: View {
                         locked = false
                         showControls()
                     }
-                    .padding(.bottom, 36 + geo.safeAreaInsets.bottom)
+                    .padding(.bottom, 36 + insets.bottom)
                 }
             } else if controlsVisible {
-                controls(compact: compact, landscape: landscape, insets: geo.safeAreaInsets)
+                controls(compact: compact, landscape: landscape, insets: insets)
                     .transition(.opacity.combined(with: .scale(scale: 0.985))
                         .combined(with: .offset(y: 8)))
             }
@@ -107,7 +118,7 @@ struct PlayerView: View {
                     .liquidGlass(cornerRadius: 24)
                     if indicator.kind == .brightness { Spacer() }
                 }
-                .padding(.horizontal, 28)
+                .padding(.horizontal, 28 + max(insets.leading, insets.trailing))
                 .allowsHitTesting(false)
                 .transition(.opacity.combined(with: .scale(scale: 0.9)))
             }
@@ -118,7 +129,7 @@ struct PlayerView: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal, 16).padding(.vertical, 10)
                         .liquidGlass(cornerRadius: 20, tint: EVPTheme.orange)
-                        .padding(.top, 60)
+                        .padding(.top, insets.top + 64)
                     Spacer()
                 }
             }
@@ -138,12 +149,11 @@ struct PlayerView: View {
                 .padding(.horizontal, 32)
             }
         }
-        .frame(width: geo.size.width, height: geo.size.height)
+        .frame(width: fullSize.width, height: fullSize.height)
+        // Shift from the safe-area origin back to the physical
+        // screen corner: video full-screen, controls inset.
+        .offset(x: -insets.leading, y: -insets.top)
         }
-        // GeometryReader must measure the whole screen, not the
-        // safe area: safe-area sizing shrank/switched the video
-        // on rotate (notch insets differ per orientation).
-        .ignoresSafeArea()
         .statusBarHidden(!controlsVisible || locked)
         .onAppear {
             let storeRef = store
@@ -227,21 +237,10 @@ struct PlayerView: View {
             .padding(.trailing, (compact ? 12 : 16) + insets.trailing)
             .padding(.top, 10 + insets.top)
 
-            Spacer().allowsHitTesting(false)
-
-            HStack(spacing: compact ? 18 : 28) {
-                skipButton(icon: "rewind", delta: -seekStep, compact: compact)
-                Button { controller.togglePlay(); showControls() } label: {
-                    PhIcon(name: controller.isPlaying ? "pause" : "play", size: compact ? 24 : 28)
-                        .foregroundStyle(.white)
-                        .frame(width: compact ? 56 : 64, height: compact ? 56 : 64)
-                        .liquidGlass(cornerRadius: compact ? 28 : 32, tint: EVPTheme.orange)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(GlassPressStyle())
-                skipButton(icon: "fast-forward", delta: seekStep, compact: compact)
-            }
-
+            // No centre transport row: play/pause and skip live
+            // in the bottom capsule (the primary controller), so
+            // the picture itself stays clear and there is only
+            // one set of transport buttons to look for.
             Spacer().allowsHitTesting(false)
 
             bottomCapsule(compact: compact, landscape: landscape)
@@ -255,15 +254,47 @@ struct PlayerView: View {
     private func skipButton(icon: String, delta: TimeInterval, compact: Bool) -> some View {
         Button { controller.skip(by: delta); showControls() } label: {
             VStack(spacing: 1) {
-                PhIcon(name: icon, size: compact ? 20 : 22)
-                Text("\(Int(seekStep))s").font(.caption.bold())
+                PhIcon(name: icon, size: compact ? 18 : 20)
+                Text("\(Int(seekStep))s").font(.caption2.bold())
             }
             .foregroundStyle(.white)
-            .frame(width: compact ? 46 : 52, height: compact ? 46 : 52)
-            .liquidGlass(cornerRadius: compact ? 23 : 26, tint: EVPTheme.orange.opacity(0.6))
+            .frame(width: compact ? 42 : 46, height: compact ? 42 : 46)
+            .liquidGlass(cornerRadius: compact ? 21 : 23, tint: EVPTheme.orange.opacity(0.6))
             .contentShape(Circle())
         }
         .buttonStyle(GlassPressStyle())
+        .accessibilityLabel(delta < 0 ? "Back \(Int(seekStep)) seconds"
+                                      : "Forward \(Int(seekStep)) seconds")
+    }
+
+    /// Bottom transport row inside the capsule: -10s, play/pause,
+    /// +10s centred, fullscreen at the trailing edge. This is the
+    /// one primary controller; the top bar keeps back/title/
+    /// rotate/lock/menu only.
+    private func controllerRow(compact: Bool, landscape: Bool) -> some View {
+        ZStack {
+            HStack(spacing: compact ? 18 : 22) {
+                skipButton(icon: "rewind", delta: -seekStep, compact: compact)
+                Button { controller.togglePlay(); showControls() } label: {
+                    PhIcon(name: controller.isPlaying ? "pause" : "play",
+                           size: compact ? 22 : 24)
+                        .foregroundStyle(.white)
+                        .frame(width: compact ? 48 : 52, height: compact ? 48 : 52)
+                        .liquidGlass(cornerRadius: compact ? 24 : 26, tint: EVPTheme.orange)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(GlassPressStyle())
+                .accessibilityLabel(controller.isPlaying ? "Pause" : "Play")
+                skipButton(icon: "fast-forward", delta: seekStep, compact: compact)
+            }
+            HStack {
+                Spacer()
+                GlassCircleButton(icon: landscape ? "corners-in" : "corners-out",
+                                  size: EVPMetrics.pillHeight, iconSize: EVPMetrics.pillIcon) {
+                    toggleOrientation(landscape: landscape)
+                }
+            }
+        }
     }
 
     private func bottomCapsule(compact: Bool, landscape: Bool) -> some View {
@@ -285,6 +316,7 @@ struct PlayerView: View {
                     .monospacedDigit().lineLimit(1)
                     .frame(width: 48, alignment: .trailing)
             }
+            controllerRow(compact: compact, landscape: landscape)
             if compact {
                 // Portrait: pills share the width equally, volume on its own
                 // row — nothing can overflow or stretch vertically.
@@ -301,11 +333,7 @@ struct PlayerView: View {
                                active: controller.rate != 1, expand: true) { showSpeed = true }
                 }
                 // No volume slider: side-slide gesture controls volume.
-                HStack(spacing: 8) {
-                    Spacer()
-                    GlassCircleButton(icon: landscape ? "corners-in" : "corners-out",
-                                      size: EVPMetrics.pillHeight, iconSize: EVPMetrics.pillIcon) { toggleOrientation(landscape: landscape) }
-                }
+                // Fullscreen sits in the controller row above.
             } else {
                 HStack(spacing: 10) {
                     pillButton(icon: "speaker-high",
@@ -319,8 +347,6 @@ struct PlayerView: View {
                                label: String(format: "%.2gx", controller.rate),
                                active: controller.rate != 1, expand: false) { showSpeed = true }
                     Spacer(minLength: 8)
-                    GlassCircleButton(icon: landscape ? "corners-in" : "corners-out",
-                                      size: EVPMetrics.pillHeight, iconSize: EVPMetrics.pillIcon) { toggleOrientation(landscape: landscape) }
                 }
             }
         }
@@ -449,7 +475,7 @@ struct PlayerView: View {
     // Single tap fires immediately; double tap also re-shows controls,
     // so the net result is always visible controls after a double tap.
 
-    private func gestureLayer(size: CGSize) -> some View {
+    private func gestureLayer(size: CGSize, insets: EdgeInsets) -> some View {
         PlayerGestureOverlay(
             onSingleTap: { point in
                 // First tap must not be swallowed just showing the
@@ -473,11 +499,17 @@ struct PlayerView: View {
                 }
                 withAnimation(EVPAnimation.spring) { showControls() }
                 let compact = size.width < 560
-                // Centre row sits a little above screen centre
-                // (bottom capsule is taller than the top bar).
-                let center = CGPoint(x: size.width / 2,
-                                     y: size.height / 2 - (compact ? 32 : 24))
-                let skipOffset: CGFloat = compact ? 69 : 86
+                // Transport row is in the bottom capsule: above
+                // the pills row, below the timeline. Its centre
+                // is measured up from the capsule's bottom edge
+                // (14pt screen padding + safe-area inset + 12pt
+                // capsule padding + 36pt pills + 10pt spacing +
+                // half the play button).
+                let center = CGPoint(
+                    x: size.width / 2,
+                    y: size.height - 14 - insets.bottom - 12 - 36 - 10
+                        - (compact ? 24 : 26))
+                let skipOffset: CGFloat = compact ? 63 : 71
                 let action: (() -> Void)?
                 if abs(point.x - center.x) < 34, abs(point.y - center.y) < 34 {
                     action = { controller.togglePlay(); showControls() }
