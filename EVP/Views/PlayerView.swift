@@ -37,6 +37,15 @@ struct PlayerView: View {
     @State private var moreMenuSection: MoreMenuSection?
     @Namespace private var moreMenuNamespace
     @Namespace private var popupNamespace
+    // Press-and-hold on the round Audio / CC / Speed buttons:
+    // holding opens that button's small popup, dragging up
+    // highlights an option, releasing selects it (like iOS
+    // context menus). A plain tap still just toggles the popup.
+    @State private var pressedPopupKind: SmallPopup?
+    @State private var holdPopupKind: SmallPopup?
+    @State private var holdHighlight: Int?
+    @State private var holdTask: Task<Void, Never>?
+    @State private var holdMoved = false
 
     enum MoreMenuSection { case loop, abRepeat }
     // Sleep timer: wall-clock deadline + 1s ticker for countdown.
@@ -201,8 +210,11 @@ struct PlayerView: View {
                     }
                     .padding(.bottom, 36 + insets.bottom)
                 }
+                .padding(.leading, insets.leading)
+                .padding(.trailing, insets.trailing)
+                .frame(width: fullSize.width, height: fullSize.height)
             } else if controlsVisible {
-                controls(compact: compact, landscape: landscape, insets: insets)
+                controls(compact: compact, landscape: landscape, insets: insets, fullSize: fullSize)
                     .zIndex(3)  // always above the gesture surface
                     .transition(.opacity.combined(with: .scale(scale: 0.985))
                         .combined(with: .offset(y: 8)))
@@ -331,6 +343,10 @@ struct PlayerView: View {
                         .padding(.top, insets.top + 64)
                     Spacer()
                 }
+                .padding(.horizontal, 16)
+                .padding(.leading, insets.leading)
+                .padding(.trailing, insets.trailing)
+                .frame(width: fullSize.width, height: fullSize.height)
                 .allowsHitTesting(false)
             }
             if sleepDeadline != nil, controlsVisible, !locked {
@@ -346,6 +362,9 @@ struct PlayerView: View {
                     .padding(.top, insets.top + 64)
                     Spacer()
                 }
+                .padding(.leading, insets.leading)
+                .padding(.trailing, insets.trailing)
+                .frame(width: fullSize.width, height: fullSize.height)
                 .allowsHitTesting(false)
                 .transition(.opacity.combined(with: .scale(scale: 0.9)))
             }
@@ -361,9 +380,11 @@ struct PlayerView: View {
                         .liquidGlass(cornerRadius: 22, tint: EVPTheme.orange)
                 }
                 .padding(28)
+                .frame(maxWidth: 420)
                 .liquidGlass(cornerRadius: 28)
                 .padding(.leading, 32 + insets.leading)
                 .padding(.trailing, 32 + insets.trailing)
+                .frame(width: fullSize.width, height: fullSize.height)
             }
         }
         .frame(width: fullSize.width, height: fullSize.height)
@@ -385,6 +406,7 @@ struct PlayerView: View {
             showControls()
         }
         .onDisappear {
+            holdTask?.cancel()
             sleepTask?.cancel()
             sleepTask = nil
             controller.stop()
@@ -425,9 +447,9 @@ struct PlayerView: View {
 
     // MARK: - Controls (no logo over video, no Settings button)
 
-    private func controls(compact: Bool, landscape: Bool, insets: EdgeInsets) -> some View {
+    private func controls(compact: Bool, landscape: Bool, insets: EdgeInsets, fullSize: CGSize) -> some View {
         VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: compact ? 8 : 12) {
+            HStack(alignment: .center, spacing: compact ? 8 : 12) {
                 GlassCircleButton(icon: "caret-left", size: compact ? EVPMetrics.topButtonCompact : EVPMetrics.topButton,
                               iconSize: compact ? EVPMetrics.topIconCompact : EVPMetrics.topIcon) { dismiss() }
                 VStack(alignment: .leading, spacing: 3) {
@@ -496,7 +518,7 @@ struct PlayerView: View {
             // one set of transport buttons to look for.
             Spacer().allowsHitTesting(false)
 
-            bottomCapsule(compact: compact, landscape: landscape, insets: insets)
+            bottomCapsule(compact: compact, landscape: landscape, insets: insets, fullSize: fullSize)
                 .padding(.leading, (compact ? 12 : 16) + insets.leading)
                 .padding(.trailing, (compact ? 12 : 16) + insets.trailing)
                 .padding(.bottom, 14 + insets.bottom)
@@ -543,9 +565,10 @@ struct PlayerView: View {
     private func moreMenuCard(compact: Bool, landscape: Bool,
                               insets: EdgeInsets, fullSize: CGSize) -> some View {
         let buttonSize = compact ? EVPMetrics.topButtonCompact : EVPMetrics.topButton
-        let cardWidth = min(landscape ? 320 : 304,
-                            fullSize.width - insets.leading - insets.trailing - 24)
-        let top = insets.top + 10 + buttonSize + 8
+        let cardWidth = min(landscape ? 282 : 268,
+                            fullSize.width - insets.leading - insets.trailing
+                                - 2 * (compact ? 12 : 16))
+        let top = insets.top + 10 + max(buttonSize, 44) + 8
         let maxCardHeight = max(220, fullSize.height - top - insets.bottom - 16)
         // Estimated content height (8 rows + divider + padding,
         // plus the expanded section when open). The card hugs
@@ -553,7 +576,7 @@ struct PlayerView: View {
         // landscape; if Dynamic Type makes rows taller than the
         // estimate the card simply scrolls a little, so every
         // row stays reachable either way.
-        var estimatedHeight: CGFloat = 8 * 43 + 9 + 16 + 16
+        var estimatedHeight: CGFloat = 8 * 41 + 9 + 16 + 16
         if moreMenuSection == .loop { estimatedHeight += 3 * 40 + 6 }
         if moreMenuSection == .abRepeat {
             estimatedHeight += CGFloat(abStart != nil || abEnd != nil ? 3 : 2) * 40 + 6
@@ -719,7 +742,7 @@ struct PlayerView: View {
                         .animation(EVPAnimation.snappy, value: expanded)
                 }
             }
-            .padding(.horizontal, 12).padding(.vertical, 11)
+            .padding(.horizontal, 12).padding(.vertical, 7)
             .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(GlassPressStyle())
@@ -748,7 +771,7 @@ struct PlayerView: View {
                         .foregroundStyle(EVPTheme.orangeLight)
                 }
             }
-            .padding(.horizontal, 12).padding(.vertical, 10)
+            .padding(.horizontal, 12).padding(.vertical, 8)
             .background(selected ? EVPTheme.orange.opacity(0.20)
                                  : .white.opacity(0.05),
                         in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -765,12 +788,12 @@ struct PlayerView: View {
     private func queueButton(icon: String, enabled: Bool, label: String,
                              compact: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            PhIcon(name: icon, size: compact ? 20 : 22)
+            PhIcon(name: icon, size: compact ? 24 : 26)
                 .foregroundStyle(.white)
-                .frame(width: compact ? 40 : 46, height: compact ? 40 : 46)
-                .liquidGlass(cornerRadius: compact ? 20 : 23,
+                .frame(width: compact ? 48 : 54, height: compact ? 48 : 54)
+                .liquidGlass(cornerRadius: compact ? 24 : 27,
                              tint: EVPTheme.orange.opacity(0.6))
-                .frame(width: compact ? 44 : 52, height: compact ? 44 : 52)
+                .frame(width: compact ? 52 : 58, height: compact ? 52 : 58)
                 .contentShape(Circle())
                 .opacity(enabled ? 1 : 0.35)
         }
@@ -803,8 +826,53 @@ struct PlayerView: View {
     /// underneath. -10/+10 seconds live on double-tap
     /// left/right, not here. Compact sizes keep all six round
     /// controls inside a portrait phone's width.
-    private func controllerRow(compact: Bool, landscape: Bool) -> some View {
-        HStack(spacing: compact ? 7 : 16) {
+    /// Width actually available to the controller row inside the
+    /// screen padding, safe-area insets and capsule padding.
+    private func controllerAvailableWidth(compact: Bool, insets: EdgeInsets,
+                                          fullSize: CGSize) -> CGFloat {
+        fullSize.width - insets.leading - insets.trailing
+            - 2 * ((compact ? 12 : 16) + EVPMetrics.barPadding)
+    }
+
+    /// Row spacing: full size normally, tighter only when a narrow
+    /// portrait phone would otherwise clip the six round buttons.
+    private func controllerSpacing(compact: Bool, insets: EdgeInsets,
+                                   fullSize: CGSize) -> CGFloat {
+        guard compact else { return 16 }
+        let fixed: CGFloat = 44 + 44 + 52 + 60 + 52 + 44
+        let available = controllerAvailableWidth(compact: compact,
+                                                 insets: insets, fullSize: fullSize)
+        return min(7, max(2, (available - fixed) / 5))
+    }
+
+    /// Button centres relative to the row centre, derived from the
+    /// real hit-frame widths + spacing (audio cc prev play next speed).
+    private func controllerOffsets(compact: Bool, insets: EdgeInsets,
+                                   fullSize: CGSize) -> [CGFloat] {
+        let widths: [CGFloat] = compact ? [44, 44, 52, 60, 52, 44]
+                                        : [50, 50, 58, 68, 58, 50]
+        let spacing = controllerSpacing(compact: compact, insets: insets,
+                                        fullSize: fullSize)
+        let total = widths.reduce(0, +) + spacing * CGFloat(widths.count - 1)
+        var x = -total / 2
+        return widths.map { w in
+            defer { x += w + spacing }
+            return x + w / 2
+        }
+    }
+
+    /// Centre of the safe rect: in landscape the notch inset is on
+    /// one side only, so the controller row (centred inside the
+    /// safe rect) is NOT at fullSize.width / 2. Popups and the
+    /// first-tap hit test must anchor to this, not the raw centre.
+    private func safeCenterX(insets: EdgeInsets, fullSize: CGSize) -> CGFloat {
+        (insets.leading + fullSize.width - insets.trailing) / 2
+    }
+
+    private func controllerRow(compact: Bool, landscape: Bool,
+                               insets: EdgeInsets, fullSize: CGSize) -> some View {
+        HStack(spacing: controllerSpacing(compact: compact, insets: insets,
+                                          fullSize: fullSize)) {
             pillButton(kind: .audio, icon: "speaker-high",
                        label: "Audio", active: false,
                        expand: false, compact: compact) { togglePopup(.audio) }
@@ -818,11 +886,11 @@ struct PlayerView: View {
             }
             Button { controller.togglePlay(); showControls() } label: {
                 PhIcon(name: controller.isPlaying ? "pause" : "play",
-                       size: compact ? 22 : 24)
+                       size: compact ? 28 : 30)
                     .foregroundStyle(.white)
-                    .frame(width: compact ? 48 : 52, height: compact ? 48 : 52)
-                    .liquidGlass(cornerRadius: compact ? 24 : 26, tint: EVPTheme.orange)
-                    .frame(width: compact ? 50 : 56, height: compact ? 50 : 56)
+                    .frame(width: compact ? 58 : 64, height: compact ? 58 : 64)
+                    .liquidGlass(cornerRadius: compact ? 29 : 32, tint: EVPTheme.orange)
+                    .frame(width: compact ? 60 : 68, height: compact ? 60 : 68)
                     .contentShape(Circle())
             }
             .buttonStyle(GlassPressStyle())
@@ -840,7 +908,7 @@ struct PlayerView: View {
         .frame(maxWidth: .infinity, alignment: .center)
     }
 
-    private func bottomCapsule(compact: Bool, landscape: Bool, insets: EdgeInsets) -> some View {
+    private func bottomCapsule(compact: Bool, landscape: Bool, insets: EdgeInsets, fullSize: CGSize) -> some View {
         VStack(spacing: compact ? 2 : 10) {
             HStack(spacing: 10) {
                 Text(formatTime(scrubTime ?? controller.currentTime))
@@ -870,7 +938,7 @@ struct PlayerView: View {
                 }
                 .accessibilityLabel("Fullscreen")
             }
-            controllerRow(compact: compact, landscape: landscape)
+            controllerRow(compact: compact, landscape: landscape, insets: insets, fullSize: fullSize)
         }
         .padding(.horizontal, EVPMetrics.barPadding).padding(.vertical, compact ? 6 : 12)
         .frame(maxWidth: .infinity)
@@ -898,29 +966,153 @@ struct PlayerView: View {
     private func pillButton(kind: SmallPopup, icon: String, label: String, active: Bool, expand: Bool,
                             compact: Bool = false,
                             action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 1) {
-                PhIcon(name: icon, size: EVPMetrics.pillIcon)
-                Text(kind == .speed ? label : (kind == .subtitles ? (controller.selectedSubtitleID == nil ? "Off" : "On") : "Audio"))
-                    .font(.system(size: 9, weight: .bold)).lineLimit(1)
-            }
-            .foregroundStyle(.white)
-            .frame(width: compact ? 44 : 52, height: compact ? 44 : 52)
-            .background {
-                // Morph source: the popup card grows out of
-                // this pill, exactly like the three-dot menu.
-                if !popupOpen(kind) {
-                    Circle()
-                        .fill(.white.opacity(0.08))
-                        .matchedGeometryEffect(id: "evp-popup-\(kind)", in: popupNamespace)
-                }
-            }
-            .liquidGlass(cornerRadius: compact ? 22 : 26, tint: active ? EVPTheme.orange : nil)
-            .frame(width: compact ? 46 : 56, height: compact ? 46 : 56)
-            .contentShape(Circle())
+        VStack(spacing: 1) {
+            PhIcon(name: icon, size: compact ? 15 : 16)
+            Text(kind == .speed ? label : (kind == .subtitles ? (controller.selectedSubtitleID == nil ? "Off" : "On") : "Audio"))
+                .font(.system(size: 8, weight: .bold)).lineLimit(1)
         }
-        .buttonStyle(GlassPressStyle())
-        .elasticDrag(maxOffset: 10, stretch: 0.04)
+        .foregroundStyle(.white)
+        .frame(width: compact ? 38 : 44, height: compact ? 38 : 44)
+        .background {
+            // Morph source: the popup card grows out of
+            // this pill, exactly like the three-dot menu.
+            if !popupOpen(kind) {
+                Circle()
+                    .fill(.white.opacity(0.08))
+                    .matchedGeometryEffect(id: "evp-popup-\(kind)", in: popupNamespace)
+            }
+        }
+        .liquidGlass(cornerRadius: compact ? 19 : 22, tint: active ? EVPTheme.orange : nil)
+        .frame(width: compact ? 44 : 50, height: compact ? 44 : 50)
+        .contentShape(Circle())
+        .scaleEffect(pressedPopupKind == kind ? 0.94 : 1)
+        .opacity(pressedPopupKind == kind ? 0.88 : 1)
+        .animation(EVPAnimation.snappy, value: pressedPopupKind == kind)
+        // One gesture for tap AND press-hold-swipe-select, so
+        // the two can never fight: a quick release is a tap
+        // (toggle), holding 0.35s opens the popup and the same
+        // finger then drags up to an option and releases to
+        // choose it. Releasing with nothing highlighted keeps
+        // the popup open for a normal tap choice.
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    if pressedPopupKind != kind {
+                        pressedPopupKind = kind
+                        holdMoved = false
+                        hideTask?.cancel()
+                        controlsVisible = true
+                        holdTask?.cancel()
+                        holdTask = Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 350_000_000)
+                            guard !Task.isCancelled, pressedPopupKind == kind,
+                                  !holdMoved else { return }
+                            holdPopupKind = kind
+                            holdHighlight = nil
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            openPopup(kind)
+                        }
+                    }
+                    if holdPopupKind == kind {
+                        updateHoldHighlight(kind: kind, compact: compact,
+                                            translation: value.translation)
+                    } else if hypot(value.translation.width,
+                                    value.translation.height) > 14 {
+                        holdMoved = true
+                        holdTask?.cancel()
+                    }
+                }
+                .onEnded { value in
+                    holdTask?.cancel()
+                    holdTask = nil
+                    let wasHold = holdPopupKind == kind
+                    let highlight = holdHighlight
+                    pressedPopupKind = nil
+                    holdPopupKind = nil
+                    holdHighlight = nil
+                    if wasHold {
+                        if let highlight {
+                            performHoldOption(kind: kind, index: highlight)
+                        }
+                    } else if hypot(value.translation.width,
+                                    value.translation.height) < 24 {
+                        action()
+                    }
+                }
+        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(kind == .speed ? "Speed \(label)"
+                            : kind == .subtitles ? "Subtitles" : "Audio track")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { action() }
+        // Elastic squish pauses while hold-dragging, so the
+        // button (and the popup anchored to it) stays put.
+        .elasticDrag(maxOffset: 10, stretch: 0.04,
+                     enabled: holdPopupKind != kind)
+    }
+
+    /// Rows in a hold popup, top-to-bottom as drawn (including
+    /// non-selectable placeholder rows, so drag geometry and
+    /// the drawn rows always line up).
+    private func holdOptionCount(_ kind: SmallPopup) -> Int {
+        switch kind {
+        case .speed: return 4
+        case .audio: return max(1, controller.audioTracks.count)
+        case .subtitles:
+            return 2 + (controller.subtitles.isEmpty ? 1 : controller.subtitles.count)
+        }
+    }
+
+    private func updateHoldHighlight(kind: SmallPopup, compact: Bool,
+                                     translation: CGSize) {
+        let count = holdOptionCount(kind)
+        // Popup sits just above the controller line: its bottom
+        // row centre is this far above the button centre, rows
+        // are 32pt with 4pt spacing (36pt stride) — the same
+        // numbers smallPopup draws with, both orientations.
+        let bottomCenter: CGFloat = compact ? 58 : 62
+        let stride: CGFloat = 36
+        let up = -translation.height
+        guard count > 0, abs(translation.width) <= 110,
+              up >= bottomCenter - 20,
+              up <= bottomCenter + CGFloat(count - 1) * stride + 34 else {
+            holdHighlight = nil
+            return
+        }
+        let steps = Int(((up - bottomCenter) / stride).rounded())
+        let index = min(max(count - 1 - steps, 0), count - 1)
+        if index != holdHighlight {
+            holdHighlight = index
+            UISelectionFeedbackGenerator().selectionChanged()
+        }
+    }
+
+    private func performHoldOption(kind: SmallPopup, index: Int) {
+        switch kind {
+        case .speed:
+            let values: [Float] = [0.5, 1.0, 1.5, 2.0]
+            guard values.indices.contains(index) else { return }
+            controller.setRate(values[index])
+            closePopup()
+        case .audio:
+            guard controller.audioTracks.indices.contains(index) else { return }
+            controller.selectAudio(controller.audioTracks[index])
+            closePopup()
+        case .subtitles:
+            if index == 0 {
+                controller.selectSubtitle(nil)
+                closePopup()
+            } else if index == holdOptionCount(.subtitles) - 1 {
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.85)) {
+                    showSubtitleStyle = true
+                }
+            } else if controller.subtitles.indices.contains(index - 1) {
+                controller.selectSubtitle(controller.subtitles[index - 1])
+                closePopup()
+            }
+            // Empty-list placeholder row: release does nothing,
+            // popup stays open.
+        }
     }
 
     private func popupOpen(_ kind: SmallPopup) -> Bool {
@@ -947,61 +1139,142 @@ struct PlayerView: View {
 
 
     enum SmallPopup { case audio, subtitles, speed }
-    private func togglePopup(_ kind: SmallPopup) {
+    private func openPopup(_ kind: SmallPopup) {
         hideTask?.cancel(); controlsVisible = true
         if kind != .subtitles { showSubtitleStyle = false }
         // Same morph spring as the three-dot menu.
         withAnimation(.spring(response:0.42,dampingFraction:0.78)) {
-            switch kind {
-            case .audio: showAudio.toggle(); showSubtitles=false; showSpeed=false
-            case .subtitles: showSubtitles.toggle(); showAudio=false; showSpeed=false
-            case .speed: showSpeed.toggle(); showAudio=false; showSubtitles=false
-            }
+            showAudio = kind == .audio
+            showSubtitles = kind == .subtitles
+            showSpeed = kind == .speed
         }
-        if showAudio || showSubtitles || showSpeed { /* stay open, no auto-hide */ } else { showControls() }
+    }
+    private func togglePopup(_ kind: SmallPopup) {
+        if popupOpen(kind) { closePopup() } else { openPopup(kind) }
     }
     private func closePopup() {
         withAnimation(.spring(response:0.36,dampingFraction:0.86)) { showAudio=false; showSubtitles=false; showSpeed=false; showSubtitleStyle=false }
         showControls()
     }
-    private func popupRow(_ label:String, selected:Bool, action:@escaping()->Void)->some View{
-        Button(action:action){ HStack{ Text(label).font(.subheadline.bold()).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8); Spacer(minLength:8); if selected{ PhIcon(name:"check",size:18).foregroundStyle(EVPTheme.orangeLight)} }
-        .padding(.horizontal,14).padding(.vertical,10)
-        .background(selected ? EVPTheme.orange.opacity(0.28) : .white.opacity(0.06), in:RoundedRectangle(cornerRadius:16,style:.continuous))
-        .contentShape(RoundedRectangle(cornerRadius:16,style:.continuous)) }.buttonStyle(GlassPressStyle()).elasticDrag(maxOffset:8,stretch:0.025)
+    private func popupRow(_ label:String, selected:Bool, highlighted:Bool=false, action:@escaping()->Void)->some View{
+        Button(action:action){ HStack(spacing:6){ Text(label).font(.footnote.bold()).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8); Spacer(minLength:4); if selected{ PhIcon(name:"check",size:14).foregroundStyle(EVPTheme.orangeLight)} }
+        .padding(.horizontal,10).frame(height:32)
+        .background(highlighted ? EVPTheme.orange.opacity(0.60) : selected ? EVPTheme.orange.opacity(0.28) : .white.opacity(0.06), in:RoundedRectangle(cornerRadius:12,style:.continuous))
+        .scaleEffect(highlighted ? 1.04 : 1)
+        .animation(EVPAnimation.snappy, value: highlighted)
+        .contentShape(RoundedRectangle(cornerRadius:12,style:.continuous)) }.buttonStyle(GlassPressStyle()).elasticDrag(maxOffset:6,stretch:0.025)
     }
+    /// Small vertical Liquid Glass popup attached directly
+    /// above the exact round button that was tapped (Audio /
+    /// CC on the left, Speed on the right) — it morphs out
+    /// of that button like the Arafat Quest link hover, never
+    /// a wide card floating over the timeline.
     private func smallPopup(compact:Bool,insets:EdgeInsets,fullSize:CGSize)->some View{
-        VStack{ Spacer().allowsHitTesting(false)
-            VStack(alignment:.leading,spacing:6){
-                if showSpeed {
-                    HStack(spacing:6){ ForEach([Float(0.5),1.0,1.5,2.0],id:\.self){ v in
-                        Button{ controller.setRate(v); closePopup() } label:{ Text(String(format:"%.2gx",v)).font(.subheadline.bold()).foregroundStyle(.white).frame(maxWidth:.infinity).padding(.vertical,10).background(controller.rate==v ? EVPTheme.orange.opacity(0.45) : .white.opacity(0.07),in:Capsule()) }.buttonStyle(GlassPressStyle()).elasticDrag(maxOffset:8,stretch:0.04) } }
-                } else if showAudio {
-                    if controller.audioTracks.isEmpty { Text("One audio track").font(.subheadline.bold()).foregroundStyle(.white.opacity(0.8)).padding(.horizontal,6).padding(.vertical,4) }
-                    ForEach(controller.audioTracks){ o in popupRow(o.shortLabel,selected:o.id==controller.selectedAudioID){ controller.selectAudio(o); closePopup() } }
-                } else if showSubtitles, showSubtitleStyle {
-                    popupRow("‹  " + tr("Subtitle Style",appLanguage),selected:false){ withAnimation(.spring(response:0.38,dampingFraction:0.85)){ showSubtitleStyle=false } }
-                    subtitleStyleControls
-                } else if showSubtitles {
-                    popupRow("Off",selected:controller.selectedSubtitleID==nil){ controller.selectSubtitle(nil); closePopup() }
-                    if controller.subtitles.isEmpty { Text("No subtitle tracks").font(.caption.bold()).foregroundStyle(.white.opacity(0.65)).padding(.horizontal,6) }
-                    ForEach(controller.subtitles){ o in popupRow(o.label,selected:o.id==controller.selectedSubtitleID){ controller.selectSubtitle(o); closePopup() } }
-                    popupRow(tr("Subtitle Style",appLanguage),selected:false){ withAnimation(.spring(response:0.38,dampingFraction:0.85)){ showSubtitleStyle=true } }
+        let kind = openPopupKind
+        let width: CGFloat = min(showSubtitleStyle ? 196 : (showSpeed ? 82 : 138),
+                                 fullSize.width - insets.leading - insets.trailing - 16)
+        // Button centre offsets from the safe-rect centre, derived
+        // from the same geometry controllerRow draws with.
+        let offsets = controllerOffsets(compact: compact, insets: insets,
+                                        fullSize: fullSize)
+        let offset: CGFloat = kind == .audio ? offsets[0]
+            : kind == .subtitles ? offsets[1] : offsets[5]
+        let minX = insets.leading + 8
+        let maxX = max(minX, fullSize.width - insets.trailing - width - 8)
+        let anchorX = min(max(safeCenterX(insets: insets, fullSize: fullSize)
+                                + offset - width / 2, minX), maxX)
+        // Height-capped in both orientations (many subtitle
+        // tracks scroll inside the small popup instead of
+        // running off the top of the screen); rows are 32pt
+        // with 4pt spacing, matching hold-drag geometry.
+        let bottomPad = 14 + insets.bottom + (compact ? 72 : 86)
+        let rowCount = kind.map { holdOptionCount($0) } ?? 1
+        let contentHeight = showSubtitleStyle ? 252
+            : CGFloat(rowCount) * 36 - 4 + 12
+        let available = fullSize.height - bottomPad - insets.top - 12
+        let popupHeight = min(contentHeight, max(96, available))
+        return VStack{ Spacer().allowsHitTesting(false)
+            HStack(spacing:0){
+                Spacer().frame(width:anchorX).allowsHitTesting(false)
+                ScrollViewReader { proxy in
+                    ScrollView(showsIndicators:false) {
+                        VStack(alignment:.leading,spacing:4){
+                            if showSpeed {
+                                ForEach(Array([Float(0.5),1.0,1.5,2.0].enumerated()),id:\.offset){ index,v in
+                                    Button{ controller.setRate(v); closePopup() } label:{
+                                        HStack{ Text(String(format:"%.2gx",v)).font(.footnote.bold()).foregroundStyle(.white); Spacer(minLength:2); if controller.rate==v{ PhIcon(name:"check",size:13).foregroundStyle(EVPTheme.orangeLight)} }
+                                        .padding(.horizontal,10).frame(height:32)
+                                        .background(holdHighlight==index && holdPopupKind == .speed ? EVPTheme.orange.opacity(0.60) : controller.rate==v ? EVPTheme.orange.opacity(0.35) : .white.opacity(0.06),in:RoundedRectangle(cornerRadius:12,style:.continuous))
+                                        .scaleEffect(holdHighlight==index && holdPopupKind == .speed ? 1.04 : 1)
+                                        .animation(EVPAnimation.snappy, value: holdHighlight)
+                                        .contentShape(RoundedRectangle(cornerRadius:12,style:.continuous))
+                                    }.buttonStyle(GlassPressStyle()).elasticDrag(maxOffset:6,stretch:0.04)
+                                    .id(index)
+                                }
+                            } else if showAudio {
+                                if controller.audioTracks.isEmpty {
+                                    Text("One audio track").font(.footnote.bold()).foregroundStyle(.white.opacity(0.8))
+                                        .padding(.horizontal,6).frame(height:32).id(0)
+                                }
+                                ForEach(Array(controller.audioTracks.enumerated()),id:\.offset){ index,o in
+                                    popupRow(o.shortLabel,selected:o.id==controller.selectedAudioID,
+                                             highlighted:holdPopupKind == .audio && holdHighlight==index){
+                                        controller.selectAudio(o); closePopup()
+                                    }.id(index)
+                                }
+                            } else if showSubtitles, showSubtitleStyle {
+                                popupRow("‹  " + tr("Subtitle Style",appLanguage),selected:false){ withAnimation(.spring(response:0.38,dampingFraction:0.85)){ showSubtitleStyle=false } }
+                                subtitleStyleControls
+                            } else if showSubtitles {
+                                popupRow("Off",selected:controller.selectedSubtitleID==nil,
+                                         highlighted:holdPopupKind == .subtitles && holdHighlight==0){
+                                    controller.selectSubtitle(nil); closePopup()
+                                }.id(0)
+                                if controller.subtitles.isEmpty {
+                                    Text("No subtitle tracks").font(.caption2.bold()).foregroundStyle(.white.opacity(0.65))
+                                        .padding(.horizontal,6).frame(height:32).id(1)
+                                }
+                                ForEach(Array(controller.subtitles.enumerated()),id:\.offset){ index,o in
+                                    popupRow(o.label,selected:o.id==controller.selectedSubtitleID,
+                                             highlighted:holdPopupKind == .subtitles && holdHighlight==index+1){
+                                        controller.selectSubtitle(o); closePopup()
+                                    }.id(index+1)
+                                }
+                                popupRow(tr("Subtitle Style",appLanguage),selected:false,
+                                         highlighted:holdPopupKind == .subtitles && holdHighlight==rowCount-1){
+                                    withAnimation(.spring(response:0.38,dampingFraction:0.85)){ showSubtitleStyle=true }
+                                }.id(rowCount-1)
+                            }
+                        }
+                        .padding(6).frame(width:width)
+                    }
+                    .frame(width:width,height:popupHeight)
+                    .onChange(of: holdHighlight) { _, index in
+                        // Keep the highlighted row visible while
+                        // hold-dragging through a long list.
+                        if let index {
+                            withAnimation(EVPAnimation.snappy) {
+                                proxy.scrollTo(index, anchor: .center)
+                            }
+                        }
+                    }
                 }
-            }
-            .padding(8).frame(maxWidth:compact ? 330 : 360)
-            .background {
-                if let kind = openPopupKind {
-                    RoundedRectangle(cornerRadius:24,style:.continuous)
-                        .fill(.white.opacity(0.08))
-                        .matchedGeometryEffect(id:"evp-popup-\(kind)",in:popupNamespace)
+                .clipShape(RoundedRectangle(cornerRadius:20,style:.continuous))
+                .background {
+                    if let kind {
+                        RoundedRectangle(cornerRadius:20,style:.continuous)
+                            .fill(.white.opacity(0.08))
+                            .matchedGeometryEffect(id:"evp-popup-\(kind)",in:popupNamespace)
+                    }
                 }
+                .liquidGlass(cornerRadius:20)
+                Spacer(minLength:0).allowsHitTesting(false)
             }
-            .liquidGlass(cornerRadius:24)
-            .padding(.leading,(compact ? 12:16)+insets.leading).padding(.trailing,(compact ? 12:16)+insets.trailing)
-            // Sit just above the timeline + one controller line.
-            .padding(.bottom,insets.bottom + (compact ? 130 : 152))
-            .transition(.opacity.combined(with:.scale(scale:0.82,anchor:.bottom)).combined(with:.offset(y:10)))
+            // Attached just above the controller line itself
+            // (screen padding + capsule padding + row height),
+            // growing upward from the tapped button.
+            .padding(.bottom,bottomPad)
+            .transition(.opacity.combined(with:.scale(scale:0.55,anchor:.bottom)).combined(with:.offset(y:14)))
         }
         .frame(width:fullSize.width,height:fullSize.height)
     }
@@ -1009,7 +1282,7 @@ struct PlayerView: View {
     /// libVLC reads these when media is created, so Apply Now
     /// rebuilds playback at the same position with the new style.
     private var subtitleStyleControls: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text(tr("Subtitle Size", appLanguage)).foregroundStyle(.white).bold()
                 Spacer()
@@ -1019,13 +1292,13 @@ struct PlayerView: View {
             Slider(value: $subtitleSize, in: 14...32, step: 1)
                 .tint(EVPTheme.orange)
             Text(tr("Subtitle Color", appLanguage)).foregroundStyle(.white).bold()
-            HStack(spacing: 12) {
+            HStack(spacing: 7) {
                 ForEach(SubtitleColorOption.all) { option in
                     Button {
                         subtitleColor = option.id
                     } label: {
                         Circle().fill(option.color)
-                            .frame(width: 34, height: 34)
+                            .frame(width: 25, height: 25)
                             .overlay(Circle().strokeBorder(
                                 subtitleColor == option.id
                                     ? EVPTheme.orange : .black.opacity(0.18),
@@ -1061,11 +1334,11 @@ struct PlayerView: View {
         VStack(spacing: 2) {
             ForEach(controller.videoInfo, id: \.0) { row in
                 HStack {
-                    Text(row.0).foregroundStyle(.white.opacity(0.65))
+                    Text(row.0).font(.footnote).foregroundStyle(.white.opacity(0.65))
                     Spacer()
-                    Text(row.1).foregroundStyle(.white).bold()
+                    Text(row.1).font(.footnote).foregroundStyle(.white).bold()
                 }
-                .padding(.vertical, 6)
+                .padding(.vertical, 4)
             }
         }
     }
@@ -1078,22 +1351,30 @@ struct PlayerView: View {
         let title = showInfo ? "Video Info"
             : showEqualizer ? tr("Equalizer", appLanguage)
             : tr("Sleep Timer", appLanguage)
-        let cardWidth = min(360, fullSize.width - insets.leading - insets.trailing - 24)
-        let top = insets.top + 10 + (compact ? EVPMetrics.topButtonCompact : EVPMetrics.topButton) + 8
-        let maxHeight = max(220, fullSize.height - top - insets.bottom - 16)
-        return VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.headline.bold()).foregroundStyle(.white)
+        // Small on-screen popup under the three-dot button in
+        // both orientations, never a separate window: narrow,
+        // height-capped (equalizer scrolls inside), anchored
+        // top-trailing inside the safe area.
+        let cardWidth = min(compact ? 282 : 300,
+                            fullSize.width - insets.leading - insets.trailing
+                                - 2 * (compact ? 12 : 16))
+        let top = insets.top + 10 + max(compact ? EVPMetrics.topButtonCompact
+                                                : EVPMetrics.topButton, 44) + 8
+        let maxHeight = min(max(200, fullSize.height - top - insets.bottom - 16),
+                            compact ? 560 : 308)
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.subheadline.bold()).foregroundStyle(.white)
             if showEqualizer {
                 // Only the equalizer is tall enough to scroll;
                 // info/sleep hug their content like a menu card.
                 ScrollView(showsIndicators: false) { equalizerContent }
-                    .frame(maxHeight: maxHeight - 52)
+                    .frame(maxHeight: maxHeight - 44)
             } else if showInfo { infoContent }
             else { sleepTimerContent }
         }
-        .padding(16)
+        .padding(12)
         .frame(width: cardWidth)
-        .liquidGlass(cornerRadius: 26)
+        .liquidGlass(cornerRadius: 24)
         .transition(.opacity
             .combined(with: .scale(scale: 0.82, anchor: .topTrailing))
             .combined(with: .offset(y: -6)))
@@ -1105,14 +1386,14 @@ struct PlayerView: View {
     private func sheetRow(label: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack {
-                Text(label).foregroundStyle(.white).font(.body)
+                Text(label).foregroundStyle(.white).font(.subheadline)
                 Spacer()
                 if selected {
-                    PhIcon(name: "check", size: 22).foregroundStyle(EVPTheme.orangeLight)
+                    PhIcon(name: "check", size: 18).foregroundStyle(EVPTheme.orangeLight)
                 }
             }
-            .padding(.horizontal, 16).padding(.vertical, 14)
-            .liquidGlass(cornerRadius: 20, tint: selected ? EVPTheme.orange.opacity(0.5) : nil)
+            .padding(.horizontal, 12).padding(.vertical, 10)
+            .liquidGlass(cornerRadius: 18, tint: selected ? EVPTheme.orange.opacity(0.5) : nil)
         }
         .buttonStyle(GlassPressStyle())
         .elasticDrag(maxOffset: 8, stretch: 0.02)
@@ -1134,7 +1415,7 @@ struct PlayerView: View {
                     set: { controller.setEqualizerEnabled($0) }))
                     .labelsHidden().tint(EVPTheme.orange)
             }
-            .padding(16)
+            .padding(10)
             .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
 
             // libVLC's built-in presets.
@@ -1142,8 +1423,8 @@ struct PlayerView: View {
                 HStack(spacing: 8) {
                     ForEach(controller.eqPresetNames, id: \.self) { name in
                         Button(name) { controller.selectEqualizerPreset(named: name) }
-                            .font(.subheadline.bold()).foregroundStyle(.white)
-                            .padding(.horizontal, 14).padding(.vertical, 9)
+                            .font(.footnote.bold()).foregroundStyle(.white)
+                            .padding(.horizontal, 10).padding(.vertical, 7)
                             .liquidGlass(cornerRadius: 18,
                                          tint: controller.eqEnabled
                                              && controller.eqPresetName == name
@@ -1155,7 +1436,7 @@ struct PlayerView: View {
                 .padding(.vertical, 2)
             }
 
-            VStack(spacing: 12) {
+            VStack(spacing: 8) {
                 eqSliderRow(label: "Preamp", value: controller.eqPreamp) {
                     controller.setEqualizerPreamp($0)
                 }
@@ -1165,7 +1446,7 @@ struct PlayerView: View {
                     }
                 }
             }
-            .padding(16)
+            .padding(10)
             .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
             .opacity(controller.eqEnabled ? 1 : 0.55)
         }
@@ -1181,16 +1462,16 @@ struct PlayerView: View {
 
     private func eqSliderRow(label: String, value: Float,
                              set: @escaping (Float) -> Void) -> some View {
-        HStack(spacing: 12) {
-            Text(label).font(.caption.bold()).foregroundStyle(.white)
-                .frame(width: 62, alignment: .leading).monospacedDigit()
+        HStack(spacing: 8) {
+            Text(label).font(.caption2.bold()).foregroundStyle(.white)
+                .frame(width: 52, alignment: .leading).monospacedDigit()
             Slider(value: Binding(get: { Double(value) },
                                   set: { set(Float($0)) }),
                    in: -20...20, step: 0.5)
                 .tint(EVPTheme.orange)
             Text(String(format: "%+.0f dB", value))
-                .font(.caption.bold()).foregroundStyle(EVPTheme.orangeLight)
-                .frame(width: 52, alignment: .trailing).monospacedDigit()
+                .font(.caption2.bold()).foregroundStyle(EVPTheme.orangeLight)
+                .frame(width: 46, alignment: .trailing).monospacedDigit()
         }
     }
 
@@ -1198,12 +1479,12 @@ struct PlayerView: View {
         VStack(alignment: .leading, spacing: 8) {
             if sleepDeadline != nil {
                 HStack(spacing: 10) {
-                    PhIcon(name: "moon", size: 22).foregroundStyle(EVPTheme.orangeLight)
+                    PhIcon(name: "moon", size: 18).foregroundStyle(EVPTheme.orangeLight)
                     Text("Pausing in \(formatTime(sleepRemaining))")
-                        .foregroundStyle(.white).bold().monospacedDigit()
+                        .font(.subheadline).foregroundStyle(.white).bold().monospacedDigit()
                     Spacer()
                 }
-                .padding(16)
+                .padding(10)
                 .liquidGlass(cornerRadius: EVPMetrics.cardRadius, tint: EVPTheme.orange)
             }
             ForEach([15, 30, 45, 60], id: \.self) { minutes in
@@ -1222,8 +1503,8 @@ struct PlayerView: View {
                 } label: {
                     Text("Turn Off").foregroundStyle(.red)
                         .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 16).padding(.vertical, 14)
-                        .liquidGlass(cornerRadius: 20)
+                        .padding(.horizontal, 12).padding(.vertical, 10)
+                        .liquidGlass(cornerRadius: 18)
                 }
                 .buttonStyle(GlassPressStyle())
                 .elasticDrag(maxOffset: 8, stretch: 0.02)
@@ -1358,7 +1639,7 @@ struct PlayerView: View {
         }
         if locked {
             if point.y > size.height - 110,
-               abs(point.x - size.width / 2) < 60 {
+               abs(point.x - safeCenterX(insets: insets, fullSize: size)) < 60 {
                 locked = false
                 showControls()
             }
@@ -1369,7 +1650,7 @@ struct PlayerView: View {
             // (even between buttons) must never hide the
             // controls — that made bottom buttons feel dead:
             // a near-miss hid everything instead of pressing.
-            if point.y > size.height - insets.bottom - (size.width < 560 ? 132 : 154)
+            if point.y > size.height - insets.bottom - (size.width < 560 ? 142 : 164)
                 || point.y < insets.top + 72 {
                 showControls()
                 return
@@ -1388,21 +1669,20 @@ struct PlayerView: View {
         // edge (14pt screen padding + safe-area inset + capsule
         // vertical padding + half the row height).
         let center = CGPoint(
-            x: size.width / 2,
+            x: safeCenterX(insets: insets, fullSize: size),
             y: size.height - 14 - insets.bottom - (compact ? 6 : 12)
-                - (compact ? 25 : 28))
+                - (compact ? 30 : 34))
         // Button centre offsets from the row centre, matching
         // controllerRow's widths + spacing in each orientation.
-        let offsets: [CGFloat] = compact
-            ? [-132.5, -79.5, -27.5, 26.5, 80.5, 132.5]      // audio cc prev play next speed
-            : [-176, -104, -34, 36, 106, 176]
+        let offsets = controllerOffsets(compact: compact, insets: insets,
+                                        fullSize: size)
         let centers = offsets.map { center.x + $0 }
         let topY = insets.top + 10 + (compact ? 20 : 22)
         let topStep: CGFloat = (compact ? 40 : 44) + (compact ? 8 : 12)
         let menuX = size.width - (compact ? 12 : 16) - insets.trailing
             - (compact ? 20 : 22)
         let action: (() -> Void)?
-        if abs(point.y - center.y) < (compact ? 28 : 32),
+        if abs(point.y - center.y) < (compact ? 32 : 36),
            let hit = centers.indices.min(by: {
                abs(point.x - centers[$0]) < abs(point.x - centers[$1])
            }), abs(point.x - centers[hit]) < (compact ? 26 : 34) {
@@ -1417,7 +1697,7 @@ struct PlayerView: View {
             case 4: action = hasNext ? { goNext() } : nil
             default: action = { togglePopup(.speed) }
             }
-        } else if abs(point.y - (center.y - (compact ? 25 : 28) - (compact ? 2 : 10) - 14)) < 24,
+        } else if abs(point.y - (center.y - (compact ? 30 : 34) - (compact ? 2 : 10) - 22)) < 24,
                   point.x > size.width - (compact ? 12 : 16) - insets.trailing
                       - EVPMetrics.barPadding - 84 {
             // Fill / Fullscreen beside the timeline, right side:
