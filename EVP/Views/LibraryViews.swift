@@ -71,6 +71,16 @@ struct VideoCard: View {
     let item: VideoItem
     var progressFraction: Double? = nil
     let onTap: () -> Void
+    @EnvironmentObject var store: LibraryStore
+
+    /// Real duration: the item's own, else what the player
+    /// learned. Zero (unknown, e.g. some MKV before first play)
+    /// hides the badge instead of showing a bogus 0:00.
+    private var displayDuration: TimeInterval {
+        if item.duration > 0 { return item.duration }
+        if let learned = store.knownDurations[item.id], learned > 0 { return learned }
+        return store.progress[item.id]?.duration ?? 0
+    }
 
     var body: some View {
         Button(action: onTap) {
@@ -85,18 +95,36 @@ struct VideoCard: View {
                         .padding(.horizontal, 8).padding(.vertical, 4)
                         .background(EVPTheme.orange, in: Capsule())
                         .padding(8)
-                    VStack {
-                        Spacer()
-                        HStack {
+                    // Favorite / playlist badges, top-trailing:
+                    // adding from the long-press menu is visible
+                    // on the card itself, not a silent no-op.
+                    VStack(alignment: .trailing, spacing: 6) {
+                        HStack(spacing: 6) {
                             Spacer()
-                            Text(formatTime(item.duration))
+                            if store.playlist.contains(item.id) {
+                                PhIcon(name: "playlist", size: 13)
+                                    .foregroundStyle(.white)
+                                    .padding(6)
+                                    .background(EVPTheme.orange, in: Circle())
+                            }
+                            if store.favorites.contains(item.id) {
+                                PhIcon(name: "heart", size: 13)
+                                    .foregroundStyle(.white)
+                                    .padding(6)
+                                    .background(Color.red, in: Circle())
+                            }
+                        }
+                        Spacer()
+                        if displayDuration > 0 {
+                            Text(formatTime(displayDuration))
                                 .font(.caption.bold())
                                 .foregroundStyle(.white)
+                                .lineLimit(1).minimumScaleFactor(0.8)
                                 .padding(.horizontal, 8).padding(.vertical, 4)
                                 .background(.ultraThinMaterial, in: Capsule())
-                                .padding(8)
                         }
                     }
+                    .padding(8)
                 }
                 .overlay(alignment: .bottom) {
                     if let progressFraction {
@@ -115,11 +143,13 @@ struct VideoCard: View {
                 Text(item.title)
                     .font(.subheadline.bold())
                     .foregroundStyle(.white)
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: 38, alignment: .topLeading)
                 Text(item.folderName)
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.55))
-                    .lineLimit(1)
+                    .lineLimit(1).minimumScaleFactor(0.85)
             }
         }
         .buttonStyle(.plain)
@@ -132,6 +162,8 @@ struct SectionHeader: View {
         Text(title)
             .font(.title3.bold())
             .foregroundStyle(.white)
+            .lineLimit(2).minimumScaleFactor(0.85)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
@@ -143,6 +175,7 @@ struct LibraryView: View {
     @State private var search = ""
     @State private var importRequest: ImportRequest?
     @State private var sortNewest = true
+    @State private var libraryToast: String?
     @FocusState private var searchFocused: Bool
 
     private var filtered: [VideoItem] {
@@ -167,7 +200,7 @@ struct LibraryView: View {
                 }
                 searchBar
                 if search.isEmpty { downloadFileOptions }
-                if search.isEmpty {
+                if search.isEmpty, !store.folders.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
                         SectionHeader(title: tr("Folders", appLanguage))
                         HStack(spacing: 12) {
@@ -189,7 +222,7 @@ struct LibraryView: View {
                                         playing = PlayRequest(item: item,
                                                               queue: store.continueWatching)
                                     }
-                                    .frame(width: 240)
+                                    .frame(width: 200)
                                 }
                             }
                         }
@@ -222,6 +255,22 @@ struct LibraryView: View {
             .padding(.bottom, 128)
         }
         .scrollDismissesKeyboard(.interactively)
+        .overlay(alignment: .bottom) {
+            if let libraryToast {
+                Text(libraryToast)
+                    .font(.subheadline.bold()).foregroundStyle(.white)
+                    .lineLimit(2).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .liquidGlass(cornerRadius: 20, tint: EVPTheme.orange)
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 104)  // above the floating tab bar
+                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+            }
+        }
+        .animation(EVPAnimation.spring, value: libraryToast)
+        .navigationTitle("")
+        .toolbar(.hidden, for: .navigationBar)
         .onAppear { Task { await store.reload() } }
         .onDisappear {
             // Tab switch, folder push or player open: the search
@@ -262,10 +311,19 @@ struct LibraryView: View {
         }
     }
 
+    private func showLibraryToast(_ text: String) {
+        libraryToast = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
+            if libraryToast == text { libraryToast = nil }
+        }
+    }
+
     @ViewBuilder
     private func itemMenu(_ item: VideoItem) -> some View {
         Button {
+            let wasFavorite = store.favorites.contains(item.id)
             store.toggleFavorite(item)
+            showLibraryToast(wasFavorite ? "Removed from Favorites" : "Added to Favorites")
         } label: {
             Label {
                 Text(tr(store.favorites.contains(item.id)
@@ -273,12 +331,18 @@ struct LibraryView: View {
             } icon: { PhIcon(name: "heart", size: 18) }
         }
         if store.playlist.contains(item.id) {
-            Button { store.removeFromPlaylist(item) } label: {
+            Button {
+                store.removeFromPlaylist(item)
+                showLibraryToast("Removed from Playlist")
+            } label: {
                 Label { Text(tr("Remove from Playlist", appLanguage)) }
                     icon: { PhIcon(name: "playlist", size: 18) }
             }
         } else {
-            Button { store.addToPlaylist(item) } label: {
+            Button {
+                store.addToPlaylist(item)
+                showLibraryToast("Added to Playlist")
+            } label: {
                 Label { Text(tr("Add to Playlist", appLanguage)) }
                     icon: { PhIcon(name: "playlist", size: 18) }
             }
@@ -289,31 +353,61 @@ struct LibraryView: View {
     /// above every video section (user request 2026-12-28).
     private var downloadFileOptions: some View {
         HStack(spacing: 12) {
-            Button { presentImport(.folder) } label: {
-                HStack(spacing: 10) {
-                    PhIcon(name: "download-simple", size: 22).foregroundStyle(EVPTheme.orangeLight)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(tr("Downloads", appLanguage)).font(.subheadline.bold()).foregroundStyle(.white)
-                        Text(tr("Add Folder (e.g. Downloads)", appLanguage)).font(.caption2).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
+            // Once Downloads is linked, the chip OPENS it — the
+            // folder picker is a one-time step, never every tap.
+            // Long-press to change or unlink the folder.
+            if store.downloadsLinked {
+                NavigationLink(value: store.folders.first { $0.id == "downloads" }
+                               ?? VideoFolder(id: "downloads", name: "Downloads",
+                                              count: 0, icon: "download-simple",
+                                              tintName: "blue")) {
+                    chipLabel(icon: "download-simple", title: tr("Downloads", appLanguage),
+                              subtitle: "Linked \u{00B7} tap to open", linked: true)
                 }
-                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                .liquidGlass(cornerRadius: 20)
-            }.buttonStyle(.plain)
+                .buttonStyle(.plain)
+                .contextMenu {
+                    Button { presentImport(.folder) } label: {
+                        Label { Text("Change Folder") } icon: { PhIcon(name: "folder", size: 18) }
+                    }
+                    Button(role: .destructive) {
+                        Task { await store.removeLinkedFolder(named: "Downloads") }
+                    } label: {
+                        Label { Text("Unlink Downloads") } icon: { PhIcon(name: "x", size: 18) }
+                    }
+                }
+            } else {
+                Button { presentImport(.folder) } label: {
+                    chipLabel(icon: "download-simple", title: tr("Downloads", appLanguage),
+                              subtitle: "Add folder once", linked: false)
+                }.buttonStyle(.plain)
+            }
             Button { presentImport(.videos) } label: {
-                HStack(spacing: 10) {
-                    PhIcon(name: "folder", size: 22).foregroundStyle(EVPTheme.orangeLight)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text("Files").font(.subheadline.bold()).foregroundStyle(.white)
-                        Text(tr("Import Videos", appLanguage)).font(.caption2).foregroundStyle(.white.opacity(0.55)).lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                .liquidGlass(cornerRadius: 20)
+                chipLabel(icon: "folder", title: "Files",
+                          subtitle: tr("Import Videos", appLanguage), linked: false)
             }.buttonStyle(.plain)
         }
+    }
+
+    private func chipLabel(icon: String, title: String,
+                           subtitle: String, linked: Bool) -> some View {
+        HStack(spacing: 10) {
+            PhIcon(name: icon, size: 22).foregroundStyle(EVPTheme.orangeLight)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.subheadline.bold()).foregroundStyle(.white)
+                    .lineLimit(1).minimumScaleFactor(0.85)
+                Text(subtitle).font(.caption2).foregroundStyle(.white.opacity(0.55))
+                    .lineLimit(2).minimumScaleFactor(0.85)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            if linked {
+                PhIcon(name: "check", size: 16).foregroundStyle(EVPTheme.orangeLight)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 66, alignment: .leading)
+        .liquidGlass(cornerRadius: 20)
+        .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
     private var header: some View {
@@ -324,6 +418,7 @@ struct LibraryView: View {
                 + Text("Media").font(.title.bold()).foregroundStyle(EVPTheme.orangeLight)
                 Text("\(store.videos.count) videos · \(store.folders.count) folders")
                     .font(.subheadline).foregroundStyle(.white.opacity(0.6))
+                    .lineLimit(1).minimumScaleFactor(0.8)
             }
             Spacer()
             Menu {
@@ -352,16 +447,33 @@ struct LibraryView: View {
                      ? "Limited access — only selected videos show"
                      : "Video access is off")
                     .font(.subheadline.bold()).foregroundStyle(.white)
-                Text("Allow Full Access once and every gallery video appears here automatically.")
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(store.authorization == .limited
+                     ? "Tap Select to add more videos, or allow Full Access in Settings > EVP Media > Photos."
+                     : "Allow Full Access in Settings > EVP Media > Photos and every gallery video appears here automatically.")
                     .font(.caption).foregroundStyle(.white.opacity(0.6))
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Spacer()
-            Button("Allow") {
-                if let url = URL(string: UIApplication.openSettingsURLString) {
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button(store.authorization == .limited ? "Select" : "Settings") {
+                if store.authorization == .limited {
+                    // Apple's own limited-library picker, in-app —
+                    // not a trip to generic Settings.
+                    if let scene = UIApplication.shared.connectedScenes
+                        .compactMap({ $0 as? UIWindowScene })
+                        .first(where: { $0.activationState == .foregroundActive }),
+                       let root = scene.keyWindow?.rootViewController {
+                        PHPhotoLibrary.shared().presentLimitedLibraryPicker(from: root)
+                    }
+                } else if let url = URL(string: UIApplication.openSettingsURLString) {
+                    // Opens EVP Media's own Settings page (Photos
+                    // row there), the only route iOS allows once
+                    // access was denied.
                     UIApplication.shared.open(url)
                 }
             }
             .font(.subheadline.bold()).foregroundStyle(EVPTheme.orangeLight)
+            .fixedSize()
         }
         .padding(16)
         .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
@@ -419,8 +531,8 @@ struct FolderCard: View {
                 .foregroundStyle(.white)
                 .frame(width: 48, height: 48)
                 .background(tint.gradient, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            Text(folder.name).font(.subheadline.bold()).foregroundStyle(.white).lineLimit(1)
-            Text("\(folder.count) videos").font(.caption).foregroundStyle(.white.opacity(0.55))
+            Text(folder.name).font(.subheadline.bold()).foregroundStyle(.white).lineLimit(2).minimumScaleFactor(0.85).fixedSize(horizontal: false, vertical: true)
+            Text("\(folder.count) videos").font(.caption).foregroundStyle(.white.opacity(0.55)).lineLimit(1).minimumScaleFactor(0.85)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
@@ -446,6 +558,8 @@ struct FoldersView: View {
             .padding(.horizontal, 18)
             .padding(.bottom, 128)
         }
+        .navigationTitle("")
+        .toolbar(.hidden, for: .navigationBar)
     }
 }
 
@@ -487,6 +601,8 @@ struct FolderDetailView: View {
         .onAppear { Task { await store.reload() } }
         .navigationTitle(folder.name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbarColorScheme(.dark, for: .navigationBar)
     }
 }
 
@@ -537,6 +653,8 @@ struct FavoritesView: View {
             .padding(.horizontal, 18)
             .padding(.bottom, 128)
         }
+        .navigationTitle("")
+        .toolbar(.hidden, for: .navigationBar)
     }
     private func grid<MenuContent: View>(
         _ items: [VideoItem],

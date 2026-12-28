@@ -98,6 +98,7 @@ struct PlayerView: View {
     @State private var abEnd: TimeInterval?
     @Environment(\.scenePhase) private var scenePhase
     @State private var toast: String?
+    @State private var toastTask: Task<Void, Never>?
     @State private var gestureLabel: String?
     @State private var scrubTime: TimeInterval?
     @State private var hideTask: Task<Void, Never>?
@@ -110,6 +111,7 @@ struct PlayerView: View {
     @State private var panStartVolume: Float = 1
     @State private var panStartBrightness: CGFloat = 0.5
     @State private var indicator: GestureIndicator?
+    @State private var indicatorTask: Task<Void, Never>?
 
     enum PanMode { case undecided, seek, brightness, volume }
 
@@ -407,6 +409,9 @@ struct PlayerView: View {
                     Text(toast)
                         .font(.subheadline.bold())
                         .foregroundStyle(.white)
+                        .lineLimit(3).multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: 420)
                         .padding(.horizontal, 16).padding(.vertical, 10)
                         .liquidGlass(cornerRadius: 20, tint: EVPTheme.orange)
                         .padding(.top, insets.top + 64)
@@ -417,6 +422,7 @@ struct PlayerView: View {
                 .padding(.trailing, insets.trailing)
                 .frame(width: fullSize.width, height: fullSize.height)
                 .allowsHitTesting(false)
+                .zIndex(20)  // toast always on top (screenshot etc.)
             }
             if sleepDeadline != nil, controlsVisible, !locked {
                 VStack {
@@ -537,7 +543,7 @@ struct PlayerView: View {
                         .lineLimit(compact ? 1 : 2).truncationMode(.tail)
                     Text("\(item.formatBadge) · \(item.folderName)")
                         .font(.caption).foregroundStyle(.white.opacity(0.75))
-                        .lineLimit(1).truncationMode(.tail)
+                        .lineLimit(1).minimumScaleFactor(0.8).truncationMode(.tail)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 12).padding(.vertical, 6)
@@ -680,20 +686,26 @@ struct PlayerView: View {
                             fullSize.width - insets.leading - insets.trailing
                                 - 2 * (compact ? 12 : 16))
         let top = insets.top + 10 + max(buttonSize, 44) + 8
-        let maxCardHeight = max(220, fullSize.height - top - insets.bottom - 16)
+        // Cap ABOVE the bottom glass bar (landscape: the card
+        // used to run over it and the last rows, A-B included,
+        // were unreachable behind/over the bar). The card
+        // scrolls inside this cap, indicator visible.
+        let barTopFromBottom = 14 + insets.bottom + (landscape ? 130 : 102)
+        let maxCardHeight = max(150, fullSize.height - top - barTopFromBottom - 8)
         // Estimated content height (8 rows + divider + padding,
         // plus the expanded section when open). The card hugs
         // this height in portrait and caps + scrolls in
         // landscape; if Dynamic Type makes rows taller than the
         // estimate the card simply scrolls a little, so every
         // row stays reachable either way.
-        var estimatedHeight: CGFloat = 9 * 41 + 9 + 16 + 16
-        if moreMenuSection == .loop { estimatedHeight += 3 * 40 + 6 }
+        var estimatedHeight: CGFloat = 9 * 36 + 17 + 16
+        if moreMenuSection == .loop { estimatedHeight += 3 * 38 + 6 }
         if moreMenuSection == .abRepeat {
-            estimatedHeight += CGFloat(abStart != nil || abEnd != nil ? 3 : 2) * 40 + 6
+            estimatedHeight += CGFloat(abStart != nil || abEnd != nil ? 3 : 2) * 38 + 6
         }
         let cardHeight = min(estimatedHeight, maxCardHeight)
-        return ScrollView(showsIndicators: false) {
+        return ScrollViewReader { proxy in
+        ScrollView(showsIndicators: true) {
             VStack(spacing: 2) {
                 moreMenuRow(icon: "info", title: tr("Video Info", appLanguage)) {
                     closeMoreMenu()
@@ -703,10 +715,19 @@ struct PlayerView: View {
                     closeMoreMenu()
                     Task { await screenshot() }
                 }
-                moreMenuRow(icon: "playlist", title: tr("Add to Playlist", appLanguage)) {
+                moreMenuRow(icon: "playlist",
+                            title: tr(store.playlist.contains(item.id)
+                                      ? "Remove from Playlist" : "Add to Playlist",
+                                      appLanguage),
+                            active: store.playlist.contains(item.id)) {
                     closeMoreMenu()
-                    store.addToPlaylist(item)
-                    showToast("Added to Playlist")
+                    if store.playlist.contains(item.id) {
+                        store.removeFromPlaylist(item)
+                        showToast("Removed from Playlist")
+                    } else {
+                        store.addToPlaylist(item)
+                        showToast("Added to Playlist")
+                    }
                 }
                 moreMenuRow(icon: "share", title: tr("Share", appLanguage)) {
                     closeMoreMenu()
@@ -743,6 +764,7 @@ struct PlayerView: View {
                         }
                     }
                     .transition(.opacity.combined(with: .move(edge: .top)))
+                    .id("menu-loop")
                 }
                 moreMenuRow(icon: "waveform",
                             title: tr("Equalizer", appLanguage),
@@ -801,9 +823,22 @@ struct PlayerView: View {
                         }
                     }
                     .transition(.opacity.combined(with: .move(edge: .top)))
+                    .id("menu-ab")
                 }
             }
             .padding(8)
+        }
+        .onChange(of: moreMenuSection) { _, section in
+            // Expanding Loop / A-B scrolls it into view, so its
+            // rows are reachable even in short landscape.
+            guard let section else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                withAnimation(EVPAnimation.spring) {
+                    proxy.scrollTo(section == .loop ? "menu-loop" : "menu-ab",
+                                   anchor: .bottom)
+                }
+            }
+        }
         }
         .frame(width: cardWidth, height: cardHeight)
         .background {
@@ -1268,7 +1303,7 @@ struct PlayerView: View {
         // row centre is this far above the button centre, rows
         // are 32pt with 4pt spacing (36pt stride) — the same
         // numbers smallPopup draws with, both orientations.
-        let bottomCenter: CGFloat = compact ? 112 : 130  // popup bottom row centre above button centre, popup now above the glass bar
+        let bottomCenter: CGFloat = compact ? 96 : 114  // popup bottom row centre above button centre, popup just above the glass bar
         let stride: CGFloat = 36
         let up = -translation.height
         guard count > 0, abs(translation.width) <= 110,
@@ -1368,7 +1403,7 @@ struct PlayerView: View {
             .combined(with: .offset(y: offsetY))
     }
     private func popupRow(_ label:String, selected:Bool, highlighted:Bool=false, action:@escaping()->Void)->some View{
-        Button(action:action){ HStack(spacing:6){ Text(label).font(.footnote.bold()).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.8); Spacer(minLength:4); if selected{ PhIcon(name:"check",size:14).foregroundStyle(EVPTheme.orangeLight)} }
+        Button(action:action){ HStack(spacing:6){ Text(label).font(.footnote.bold()).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.65); Spacer(minLength:4); if selected{ PhIcon(name:"check",size:14).foregroundStyle(EVPTheme.orangeLight)} }
         .padding(.horizontal,10).frame(height:32)
         .background(highlighted ? EVPTheme.orange.opacity(0.60) : selected ? EVPTheme.orange.opacity(0.28) : .white.opacity(0.06), in:RoundedRectangle(cornerRadius:12,style:.continuous))
         .scaleEffect(highlighted ? 1.04 : 1)
@@ -1382,7 +1417,10 @@ struct PlayerView: View {
     /// a wide card floating over the timeline.
     private func smallPopup(compact:Bool,insets:EdgeInsets,fullSize:CGSize)->some View{
         let kind = openPopupKind
-        let width: CGFloat = min(showSubtitleStyle ? 196 : (showSpeed ? 82 : 138),
+        let landscape = fullSize.width > fullSize.height
+        // Wider in landscape: CC/audio labels truncated at 138pt.
+        let width: CGFloat = min(showSubtitleStyle ? (landscape ? 244 : 204)
+                                     : (showSpeed ? 82 : (landscape ? 208 : 156)),
                                  fullSize.width - insets.leading - insets.trailing - 16)
         // Button centre offsets from the safe-rect centre, derived
         // from the same geometry controllerRow draws with.
@@ -1398,9 +1436,9 @@ struct PlayerView: View {
         // tracks scroll inside the small popup instead of
         // running off the top of the screen); rows are 32pt
         // with 4pt spacing, matching hold-drag geometry.
-        let bottomPad = 14 + insets.bottom + (compact ? 126 : 154)  // just above the glass bar (118/146 tall + 8 gap), clear of the timeline inside it
+        let bottomPad = 14 + insets.bottom + (compact ? 110 : 138)  // just above the glass bar (102/130 tall + 8 gap), clear of the timeline inside it
         let rowCount = kind.map { holdOptionCount($0) } ?? 1
-        let contentHeight = showSubtitleStyle ? 252
+        let contentHeight = showSubtitleStyle ? (landscape ? 238 : 268)
             : CGFloat(rowCount) * 36 - 4 + 12
         let available = fullSize.height - bottomPad - insets.top - 12
         let popupHeight = min(contentHeight, max(96, available))
@@ -1428,7 +1466,7 @@ struct PlayerView: View {
                                         .padding(.horizontal,6).frame(height:32).id(0)
                                 }
                                 ForEach(Array(controller.audioTracks.enumerated()),id:\.offset){ index,o in
-                                    popupRow(o.shortLabel,selected:o.id==controller.selectedAudioID,
+                                    popupRow(o.label,selected:o.id==controller.selectedAudioID,
                                              highlighted:holdPopupKind == .audio && holdHighlight==index){
                                         controller.selectAudio(o); closePopup()
                                     }.id(index)
@@ -1497,9 +1535,10 @@ struct PlayerView: View {
     /// libVLC reads these when media is created, so Apply Now
     /// rebuilds playback at the same position with the new style.
     private var subtitleStyleControls: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text(tr("Subtitle Size", appLanguage)).foregroundStyle(.white).bold()
+                    .lineLimit(1).minimumScaleFactor(0.8)
                 Spacer()
                 Text("\(Int(subtitleSize))").foregroundStyle(EVPTheme.orangeLight)
                     .bold().monospacedDigit()
@@ -1507,13 +1546,14 @@ struct PlayerView: View {
             Slider(value: $subtitleSize, in: 14...32, step: 1)
                 .tint(EVPTheme.orange)
             Text(tr("Subtitle Color", appLanguage)).foregroundStyle(.white).bold()
+                .lineLimit(1).minimumScaleFactor(0.8)
             HStack(spacing: 7) {
                 ForEach(SubtitleColorOption.all) { option in
                     Button {
                         subtitleColor = option.id
                     } label: {
                         Circle().fill(option.color)
-                            .frame(width: 25, height: 25)
+                            .frame(width: 23, height: 23)
                             .overlay(Circle().strokeBorder(
                                 subtitleColor == option.id
                                     ? EVPTheme.orange : .black.opacity(0.18),
@@ -1525,6 +1565,7 @@ struct PlayerView: View {
                 Spacer()
                 Text(SubtitleColorOption.option(for: subtitleColor).name)
                     .foregroundStyle(.white.opacity(0.75)).font(.subheadline.bold())
+                    .lineLimit(1).minimumScaleFactor(0.8)
             }
             Button {
                 controller.applySubtitleStyle()
@@ -1533,12 +1574,14 @@ struct PlayerView: View {
                 showControls()
             } label: {
                 Text("Apply Now").font(.headline).foregroundStyle(.white)
-                    .frame(maxWidth: .infinity).padding(.vertical, 11)
+                    .lineLimit(1).minimumScaleFactor(0.85)
+                    .frame(maxWidth: .infinity).padding(.vertical, 9)
                     .liquidGlass(cornerRadius: 18, tint: EVPTheme.orange, interactive: true)
             }
             .buttonStyle(GlassPressStyle(interactiveGlass: true))
             Text("Style also applies automatically to the next video.")
-                .font(.caption).foregroundStyle(.white.opacity(0.55))
+                .font(.caption2).foregroundStyle(.white.opacity(0.55))
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 8).padding(.vertical, 4)
     }
@@ -1546,10 +1589,13 @@ struct PlayerView: View {
     private var infoContent: some View {
         VStack(spacing: 2) {
             ForEach(controller.videoInfo, id: \.0) { row in
-                HStack {
+                HStack(alignment: .top) {
                     Text(row.0).font(.footnote).foregroundStyle(.white.opacity(0.65))
-                    Spacer()
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 12)
                     Text(row.1).font(.footnote).foregroundStyle(.white).bold()
+                        .multilineTextAlignment(.trailing)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.vertical, 4)
             }
@@ -1568,22 +1614,27 @@ struct PlayerView: View {
         // both orientations, never a separate window: narrow,
         // height-capped (equalizer scrolls inside), anchored
         // top-trailing inside the safe area.
-        let cardWidth = min(compact ? 282 : 300,
+        let landscape = fullSize.width > fullSize.height
+        let cardWidth = min(compact ? 282 : 320,
                             fullSize.width - insets.leading - insets.trailing
                                 - 2 * (compact ? 12 : 16))
         let top = insets.top + 10 + max(compact ? EVPMetrics.topButtonCompact
                                                 : EVPMetrics.topButton, 44) + 8
-        let maxHeight = min(max(200, fullSize.height - top - insets.bottom - 16),
-                            compact ? 560 : 308)
+        // Cap above the bottom glass bar in landscape too, and
+        // every sub-panel scrolls inside the cap (info/sleep
+        // used to overlap the bar and clip their last rows).
+        let barTopFromBottom = 14 + insets.bottom + (landscape ? 130 : 102)
+        let available = fullSize.height - top - barTopFromBottom - 8
+        let maxHeight = min(max(170, available), compact ? 560 : 340)
         return VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.subheadline.bold()).foregroundStyle(.white)
-            if showEqualizer {
-                // Only the equalizer is tall enough to scroll;
-                // info/sleep hug their content like a menu card.
-                ScrollView(showsIndicators: false) { equalizerContent }
-                    .frame(maxHeight: maxHeight - 44)
-            } else if showInfo { infoContent }
-            else { sleepTimerContent }
+                .lineLimit(1).minimumScaleFactor(0.85)
+            ScrollView(showsIndicators: true) {
+                if showEqualizer { equalizerContent }
+                else if showInfo { infoContent }
+                else { sleepTimerContent }
+            }
+            .frame(maxHeight: maxHeight - 44)
         }
         .padding(12)
         .frame(width: cardWidth)
@@ -1600,7 +1651,8 @@ struct PlayerView: View {
         Button(action: action) {
             HStack {
                 Text(label).foregroundStyle(.white).font(.subheadline)
-                Spacer()
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
                 if selected {
                     PhIcon(name: "check", size: 18).foregroundStyle(EVPTheme.orangeLight)
                 }
@@ -1636,6 +1688,7 @@ struct PlayerView: View {
                     ForEach(controller.eqPresetNames, id: \.self) { name in
                         Button(name) { controller.selectEqualizerPreset(named: name) }
                             .font(.footnote.bold()).foregroundStyle(.white)
+                            .lineLimit(1).minimumScaleFactor(0.8)
                             .padding(.horizontal, 10).padding(.vertical, 7)
                             .liquidGlass(cornerRadius: 18,
                                          tint: controller.eqEnabled
@@ -1693,10 +1746,16 @@ struct PlayerView: View {
                     PhIcon(name: "moon", size: 18).foregroundStyle(EVPTheme.orangeLight)
                     Text("Pausing in \(formatTime(sleepRemaining))")
                         .font(.subheadline).foregroundStyle(.white).bold().monospacedDigit()
+                        .lineLimit(1).minimumScaleFactor(0.85)
                     Spacer()
                 }
                 .padding(10)
                 .liquidGlass(cornerRadius: EVPMetrics.cardRadius, tint: EVPTheme.orange)
+            }
+            sheetRow(label: "Off", selected: sleepDeadline == nil) {
+                cancelSleepTimer()
+                showSleepTimer = false
+                showToast("Sleep timer off")
             }
             ForEach([15, 30, 45, 60], id: \.self) { minutes in
                 sheetRow(label: "\(minutes) minutes",
@@ -1706,21 +1765,9 @@ struct PlayerView: View {
                     showSleepTimer = false
                 }
             }
-            if sleepDeadline != nil {
-                Button(role: .destructive) {
-                    cancelSleepTimer()
-                    showSleepTimer = false
-                    showToast("Sleep timer off")
-                } label: {
-                    Text("Turn Off").foregroundStyle(.red)
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 12).padding(.vertical, 10)
-                        .liquidGlass(cornerRadius: 18, interactive: true)
-                }
-                .buttonStyle(GlassPressStyle(interactiveGlass: true))
-            }
             Text("Playback pauses when the timer ends.")
                 .font(.caption).foregroundStyle(.white.opacity(0.55))
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 4)
         }
     }
@@ -1967,6 +2014,8 @@ struct PlayerView: View {
             // Top row: back / rotate / lock / three-dot menu.
             if point.x < (compact ? 12 : 16) + insets.leading + topStep {
                 action = { dismiss() }
+            } else if landscape, abs(point.x - (menuX - topStep * 3)) < topStep / 2 {
+                action = { toggleAudioOnly() }
             } else if abs(point.x - (menuX - topStep * 2)) < topStep / 2 {
                 action = { toggleOrientation(landscape: landscape) }
             } else if abs(point.x - (menuX - topStep)) < topStep / 2 {
@@ -2020,9 +2069,9 @@ struct PlayerView: View {
             // flip into a seek halfway through. The ratio is
             // forgiving so a slightly diagonal vertical swipe
             // still shows the volume/brightness HUD.
-            if abs(dx) > abs(dy) * 1.15, abs(dx) > 12 {
+            if abs(dx) >= abs(dy), abs(dx) > 10 {
                 panMode = .seek
-            } else if abs(dy) > abs(dx) * 1.15, abs(dy) > 12 {
+            } else if abs(dy) > abs(dx), abs(dy) > 10 {
                 panMode = startFraction < 0.5 ? .brightness : .volume
             } else {
                 return
@@ -2035,10 +2084,12 @@ struct PlayerView: View {
         case .brightness:
             let brightness = min(max(panStartBrightness - dy / 500, 0.05), 1)
             UIScreen.main.brightness = brightness
+            indicatorTask?.cancel()
             indicator = GestureIndicator(kind: .brightness, value: Double(brightness))
         case .volume:
             let volume = min(max(panStartVolume - Float(dy) / 350, 0), 1)
             controller.setVolume(volume)
+            indicatorTask?.cancel()
             indicator = GestureIndicator(kind: .volume, value: Double(volume))
         case .undecided:
             break
@@ -2048,11 +2099,20 @@ struct PlayerView: View {
     private func handlePanEnded(_ translation: CGSize) {
         guard gesturesEnabled, !locked, !showMoreMenu else { return }
         if panMode == .seek {
-            controller.skip(by: Double(translation.width) / 8)
+            let delta = Double(translation.width) / 8
+            controller.skip(by: delta)
+            // Keep the seek label up briefly after release
+            // instead of clearing it in the same instant.
+            flashLabel("\(delta >= 0 ? "+" : "")\(Int(delta))s - \(formatTime(controller.currentTime))")
         }
         panMode = .undecided
-        gestureLabel = nil
-        indicator = nil
+        // HUD stays ~0.9s after the finger lifts (it used to
+        // vanish instantly, so quick swipes showed no HUD).
+        indicatorTask?.cancel()
+        indicatorTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            if !Task.isCancelled { indicator = nil }
+        }
         showControls()
     }
 
@@ -2080,16 +2140,23 @@ struct PlayerView: View {
     }
 
     private func showToast(_ text: String) {
-        toast = text
-        Task {
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            toast = nil
+        // Token task: an older toast's timer must never clear a
+        // newer one (screenshot result vanished that way).
+        toastTask?.cancel()
+        withAnimation(EVPAnimation.spring) { toast = text }
+        toastTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 2_600_000_000)
+            if !Task.isCancelled {
+                withAnimation(EVPAnimation.spring) { toast = nil }
+            }
         }
     }
 
     private func screenshot() async {
         showControls()
-        showToast(await controller.saveScreenshot())
+        showToast("Saving screenshot\u{2026}")
+        let result = await controller.saveScreenshot()
+        showToast(result)
         showControls()
     }
 
@@ -2293,11 +2360,11 @@ struct PlayerGestureOverlay: UIViewRepresentable {
                 }
                 parent.onPanBegan()
             case .changed:
-                if max(abs(t.x), abs(t.y)) > 12 {
+                if max(abs(t.x), abs(t.y)) > 8 {
                     parent.onPanChanged(size, panStartFraction)
                 }
             case .ended, .cancelled:
-                if max(abs(t.x), abs(t.y)) > 12 {
+                if max(abs(t.x), abs(t.y)) > 8 {
                     parent.onPanEnded(size)
                 }
             default:

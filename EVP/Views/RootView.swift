@@ -165,6 +165,7 @@ struct RootView: View {
             VStack(spacing: 3) {
                 PhIcon(name: icon, size: 24)
                 Text(label).font(.caption2.bold())
+                    .lineLimit(1).minimumScaleFactor(0.75)
             }
             .foregroundStyle(tab == index ? .white : .white.opacity(0.55))
             .frame(maxWidth: .infinity)
@@ -192,12 +193,14 @@ struct RootView: View {
                     .font(.headline)
                     .foregroundStyle(.white)
                     .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 22)
                     .padding(.top, 12)
                 Text("Choose Allow Full Access and every video in your gallery appears in the Library automatically. Your videos stay on your iPhone.")
                     .font(.subheadline)
                     .foregroundStyle(.white.opacity(0.65))
                     .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 22)
                     .padding(.top, 6)
                     .padding(.bottom, 20)

@@ -280,7 +280,7 @@ struct GlassModifier: ViewModifier {
             // True Liquid Glass: NO opaque/black backing — glassEffect itself
             // refracts/blurs what is behind (video, library). Tint via glass.
             content
-                .background { if raised { shape.fill(.white.opacity(0.14)) } }
+                .background { shape.fill(.white.opacity(raised ? 0.14 : 0.07)) }
                 .glassEffect(glass, in: shape)
                 .modifier(GlassMorphIDModifier(id: morphID,
                                                namespace: morphNamespace))

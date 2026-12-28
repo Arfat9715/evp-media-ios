@@ -55,6 +55,8 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollDismissesKeyboard(.interactively)
+        .navigationTitle("")
+        .toolbar(.hidden, for: .navigationBar)
         .onDisappear { evpDismissKeyboard() }
     }
 

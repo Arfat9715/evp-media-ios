@@ -19,6 +19,12 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     @Published var playlist: [String] = [] {
         didSet { save(playlist, key: "evp.playlist") }
     }
+    /// Real durations learned from the player / file metadata,
+    /// keyed by video id. MKV files report 0 through AVFoundation,
+    /// so the grid uses this instead of showing 0:00.
+    @Published var knownDurations: [String: TimeInterval] = [:] {
+        didSet { save(knownDurations, key: "evp.durations") }
+    }
     @Published var progress: [String: WatchProgress] = [:] {
         didSet {
             if let data = try? JSONEncoder().encode(progress) {
@@ -41,6 +47,7 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         super.init()
         favorites = load(Set<String>.self, key: "evp.favorites") ?? []
         playlist = load([String].self, key: "evp.playlist") ?? []
+        knownDurations = load([String: TimeInterval].self, key: "evp.durations") ?? [:]
         if let data = UserDefaults.standard.data(forKey: "evp.progress"),
            let decoded = try? JSONDecoder().decode([String: WatchProgress].self, from: data) {
             progress = decoded
@@ -105,8 +112,10 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
                     formatBadge: Self.badge(for: asset),
                     createdAt: asset.creationDate))
             }
-            folderList.append(VideoFolder(id: "camera-roll", name: "Camera Roll",
-                                          count: result.count, icon: "camera", tintName: "orange"))
+            if result.count > 0 {
+                folderList.append(VideoFolder(id: "camera-roll", name: "Camera Roll",
+                                              count: result.count, icon: "camera", tintName: "orange"))
+            }
 
             // User albums that contain videos become folders.
             let albums = PHAssetCollection.fetchAssetCollections(with: .album, subtype: .any, options: nil)
@@ -135,8 +144,12 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         // the user, so they merge into the single entry below
         // instead of showing "Downloads" twice.
         let downloadsCount = fileItems.filter { isInDownloads($0) }.count
-        ordered.append(VideoFolder(id: "downloads", name: "Downloads",
-                                   count: downloadsCount, icon: "download-simple", tintName: "blue"))
+        // No bogus empty "Downloads" folder before anything is
+        // imported or linked.
+        if downloadsCount > 0 || downloadsLinked {
+            ordered.append(VideoFolder(id: "downloads", name: "Downloads",
+                                       count: downloadsCount, icon: "download-simple", tintName: "blue"))
+        }
         for folder in linkedFolderURLs where folder.lastPathComponent != "Downloads" {
             let count = fileItems.filter {
                 if case .external(let path) = $0.source { return path.hasPrefix(folder.path + "/") }
@@ -229,6 +242,7 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
 
     func recordProgress(id: String, position: TimeInterval, duration: TimeInterval) {
         guard duration > 0, position >= 0 else { return }
+        if knownDurations[id] != duration { knownDurations[id] = duration }
         // The player reports every 0.5s; writing + encoding the whole
         // progress map that often is wasted work. Save at most every
         // ~2 seconds of movement (the final save on close/pause lands
@@ -400,6 +414,12 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         await reload()
     }
 
+    /// True once the user has linked their Downloads folder:
+    /// the Library chip then opens it instead of asking again.
+    var downloadsLinked: Bool {
+        linkedFolderURLs.contains { $0.lastPathComponent == "Downloads" }
+    }
+
     func removeLinkedFolder(named name: String) async {
         var bookmarks = UserDefaults.standard.array(forKey: "evp.folderBookmarks") as? [Data] ?? []
         bookmarks.removeAll { data in
@@ -413,7 +433,7 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
             url.stopAccessingSecurityScopedResource()
         }
         linkedFolderURLs.removeAll { $0.lastPathComponent == name }
-        linkedFolderNames = linkedFolderURLs.map(\.lastPathComponent)
+        linkedFolderNames = Array(NSOrderedSet(array: linkedFolderURLs.map(\.lastPathComponent))) as? [String] ?? []
         await reload()
     }
 
@@ -430,7 +450,7 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
             _ = url.startAccessingSecurityScopedResource() // held for app lifetime
             linkedFolderURLs.append(url)
         }
-        linkedFolderNames = linkedFolderURLs.map(\.lastPathComponent)
+        linkedFolderNames = Array(NSOrderedSet(array: linkedFolderURLs.map(\.lastPathComponent))) as? [String] ?? []
     }
 
     /// Auto-refresh when a file lands in Documents / Imported / Inbox
@@ -485,26 +505,25 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
                       seen.insert(url.standardizedFileURL.path).inserted,
                       seenNameSize.insert(nameSize).inserted else { continue }
                 let created = (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate
-                if external {
-                    items.append(VideoItem(
-                        id: "ext:\(url.path)",
-                        title: url.deletingPathExtension().lastPathComponent,
-                        duration: Self.duration(ofFile: url),
-                        source: .external(path: url.path),
-                        folderName: url.deletingLastPathComponent().lastPathComponent,
-                        formatBadge: url.pathExtension.uppercased(),
-                        createdAt: created))
-                } else {
-                    let relative = String(url.path.dropFirst(Self.documentsURL.path.count + 1))
-                    items.append(VideoItem(
-                        id: "file:\(relative)",
-                        title: url.deletingPathExtension().lastPathComponent,
-                        duration: Self.duration(ofFile: url),
-                        source: .file(path: relative),
-                        folderName: "Downloads",
-                        formatBadge: url.pathExtension.uppercased(),
-                        createdAt: created))
+                let relative = String(url.path.dropFirst(Self.documentsURL.path.count + 1))
+                let id = external ? "ext:\(url.path)" : "file:\(relative)"
+                // Cached/learned duration first (MKV reports 0 via
+                // AVFoundation); learn + cache any real duration.
+                var duration = knownDurations[id] ?? 0
+                if duration <= 0 {
+                    duration = Self.duration(ofFile: url)
+                    if duration > 0 { knownDurations[id] = duration }
                 }
+                items.append(VideoItem(
+                    id: id,
+                    title: url.deletingPathExtension().lastPathComponent,
+                    duration: duration,
+                    source: external ? .external(path: url.path) : .file(path: relative),
+                    folderName: external
+                        ? url.deletingLastPathComponent().lastPathComponent
+                        : "Downloads",
+                    formatBadge: url.pathExtension.uppercased(),
+                    createdAt: created))
             }
         }
         scan(Self.documentsURL, external: false)
@@ -515,7 +534,72 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     private static func duration(ofFile url: URL) -> TimeInterval {
         let asset = AVURLAsset(url: url)
         let seconds = CMTimeGetSeconds(asset.duration)
-        return seconds.isFinite ? seconds : 0
+        if seconds.isFinite, seconds > 0 { return seconds }
+        // AVFoundation cannot read Matroska: MKV/WebM duration
+        // comes from the file's own Info element instead of 0:00.
+        let ext = url.pathExtension.lowercased()
+        if ext == "mkv" || ext == "webm" || ext == "mka" {
+            return matroskaDuration(ofFile: url)
+        }
+        return 0
+    }
+
+    /// Minimal Matroska Info scan: TimestampScale (0x2AD7B1,
+    /// unsigned int, default 1,000,000 ns) x Duration (0x4489,
+    /// float32/float64). Only the first megabyte is read, where
+    /// the Info element lives; implausible values are rejected.
+    private static func matroskaDuration(ofFile url: URL) -> TimeInterval {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return 0 }
+        defer { try? handle.close() }
+        let data: Data
+        do { data = try handle.read(upToCount: 1_048_576) ?? Data() }
+        catch { return 0 }
+        let bytes = [UInt8](data)
+        guard bytes.count > 16 else { return 0 }
+        var scale = 1_000_000.0
+        var i = 0
+        while i + 4 < bytes.count {
+            if bytes[i] == 0x2A, bytes[i + 1] == 0xD7, bytes[i + 2] == 0xB1 {
+                let sizeByte = bytes[i + 3]
+                if sizeByte >= 0x81, sizeByte <= 0x88 {
+                    let count = Int(sizeByte - 0x80)
+                    if i + 4 + count <= bytes.count {
+                        var value: UInt64 = 0
+                        for byte in bytes[(i + 4)..<(i + 4 + count)] {
+                            value = (value << 8) | UInt64(byte)
+                        }
+                        if value > 0, value < 1_000_000_000 { scale = Double(value) }
+                    }
+                }
+                break
+            }
+            i += 1
+        }
+        i = 0
+        while i + 3 < bytes.count {
+            if bytes[i] == 0x44, bytes[i + 1] == 0x89 {
+                var value = 0.0
+                if bytes[i + 2] == 0x84, i + 7 <= bytes.count {
+                    var bits: UInt32 = 0
+                    for byte in bytes[(i + 3)..<(i + 7)] {
+                        bits = (bits << 8) | UInt32(byte)
+                    }
+                    value = Double(Float(bitPattern: bits))
+                } else if bytes[i + 2] == 0x88, i + 11 <= bytes.count {
+                    var bits: UInt64 = 0
+                    for byte in bytes[(i + 3)..<(i + 11)] {
+                        bits = (bits << 8) | UInt64(byte)
+                    }
+                    value = Double(bitPattern: bits)
+                }
+                if value.isFinite, value > 0 {
+                    let seconds = value * scale / 1_000_000_000
+                    if seconds > 0, seconds < 7 * 86_400 { return seconds }
+                }
+            }
+            i += 1
+        }
+        return 0
     }
 
     func importedBytes() -> Int64 {
