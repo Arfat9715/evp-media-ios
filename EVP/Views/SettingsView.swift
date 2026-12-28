@@ -8,6 +8,10 @@ struct SettingsView: View {
     @AppStorage("evp.subtitleSize") private var subtitleSize = 20.0
     @AppStorage("evp.preferredAudioLanguage") private var preferredAudioLanguage = ""
     @AppStorage("evp.gesturesEnabled") private var gesturesEnabled = true
+    @AppStorage("evp.subtitleColor") private var subtitleColor = "white"
+    @AppStorage("evp.loopMode") private var loopModeRaw = LoopMode.off.rawValue
+    @AppStorage("evp.backgroundAudio") private var backgroundAudio = true
+    @AppStorage("evp.appLanguage") private var appLanguage = "en"
     @State private var confirmClearImported = false
     @State private var confirmClearProgress = false
 
@@ -16,25 +20,25 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 18) {
                 header
                 group {
-                    row(icon: "play", tint: EVPTheme.orange, title: "Playback",
+                    row(icon: "play", tint: EVPTheme.orange, title: tr("Playback", appLanguage),
                         subtitle: "Resume, skip step") { playbackDetail }
-                    row(icon: "subtitles", tint: .purple, title: "Subtitles",
+                    row(icon: "subtitles", tint: .purple, title: tr("Subtitles", appLanguage),
                         subtitle: subtitlesDefaultOn ? "On by default" : "Off by default") { subtitleDetail }
-                    row(icon: "waveform", tint: .blue, title: "Audio",
+                    row(icon: "waveform", tint: .blue, title: tr("Audio", appLanguage),
                         subtitle: preferredAudioLanguage.isEmpty ? "Original track" : "Prefer \(preferredAudioLanguage.uppercased())") { audioDetail }
-                    row(icon: "hand", tint: .teal, title: "Gestures",
+                    row(icon: "hand", tint: .teal, title: tr("Gestures", appLanguage),
                         subtitle: gesturesEnabled ? "Swipe seek, volume, brightness" : "Off") { gestureDetail }
                 }
                 group {
-                    row(icon: "palette", tint: .pink, title: "Appearance",
+                    row(icon: "palette", tint: .pink, title: tr("Appearance", appLanguage),
                         subtitle: "Liquid Glass · Dark") { appearanceDetail }
-                    row(icon: "translate", tint: .green, title: "Language",
-                        subtitle: "English") { languageDetail }
-                    row(icon: "hard-drives", tint: .gray, title: "Downloads & Storage",
+                    row(icon: "translate", tint: .green, title: tr("Language", appLanguage),
+                        subtitle: AppLanguage(rawValue: appLanguage)?.displayName ?? "English") { languageDetail }
+                    row(icon: "hard-drives", tint: .gray, title: tr("Downloads & Storage", appLanguage),
                         subtitle: storageText) { storageDetail }
                 }
                 group {
-                    row(icon: "info", tint: EVPTheme.orange, title: "About EVP Media",
+                    row(icon: "info", tint: EVPTheme.orange, title: tr("About EVP Media", appLanguage),
                         subtitle: "Version 1.0 · Open source") { aboutDetail }
                 }
                 Text("Playback engine: MobileVLCKit / libVLC by VideoLAN (LGPL-2.1-or-later). Icons: Phosphor (MIT).")
@@ -51,7 +55,7 @@ struct SettingsView: View {
         HStack(spacing: 14) {
             Image("BucketLogo").resizable().scaledToFit().frame(width: 56, height: 56)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Settings").font(.largeTitle.bold()).foregroundStyle(.white)
+                Text(tr("Settings", appLanguage)).font(.largeTitle.bold()).foregroundStyle(.white)
                 Text("EVP Media · Every Video Player Media")
                     .font(.subheadline).foregroundStyle(.white.opacity(0.6))
             }
@@ -141,6 +145,22 @@ struct SettingsView: View {
             }
             .padding(16)
             .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
+            VStack(alignment: .leading, spacing: 10) {
+                Text(tr("Loop", appLanguage)).foregroundStyle(.white).bold()
+                Picker(tr("Loop", appLanguage), selection: $loopModeRaw) {
+                    ForEach(LoopMode.allCases, id: \.rawValue) { mode in
+                        Text(tr(mode.label, appLanguage)).tag(mode.rawValue)
+                    }
+                }
+                .pickerStyle(.segmented)
+                Text("Also in the player's three-dot menu.")
+                    .font(.caption).foregroundStyle(.white.opacity(0.55))
+            }
+            .padding(16)
+            .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
+            toggleRow(tr("Background Audio", appLanguage),
+                      "Keep playing when the app is in the background or the screen is locked",
+                      $backgroundAudio)
         }
     }
 
@@ -151,8 +171,32 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Subtitle Size · \(Int(subtitleSize))").foregroundStyle(.white).bold()
                 Slider(value: $subtitleSize, in: 14...32, step: 1).tint(EVPTheme.orange)
-                Text("Applies the next time a video starts.")
+                Text("Applies the next time a video starts, or use Apply Now in the player's CC sheet.")
                     .font(.caption).foregroundStyle(.white.opacity(0.55))
+            }
+            .padding(16)
+            .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
+            VStack(alignment: .leading, spacing: 12) {
+                Text(tr("Subtitle Color", appLanguage)).foregroundStyle(.white).bold()
+                HStack(spacing: 12) {
+                    ForEach(SubtitleColorOption.all) { option in
+                        Button {
+                            subtitleColor = option.id
+                        } label: {
+                            Circle().fill(option.color)
+                                .frame(width: 34, height: 34)
+                                .overlay(Circle().strokeBorder(
+                                    subtitleColor == option.id
+                                        ? EVPTheme.orange : .white.opacity(0.3),
+                                    lineWidth: subtitleColor == option.id ? 3 : 1))
+                        }
+                        .buttonStyle(GlassPressStyle())
+                        .accessibilityLabel(option.name)
+                    }
+                    Spacer()
+                    Text(SubtitleColorOption.option(for: subtitleColor).name)
+                        .foregroundStyle(.white.opacity(0.75)).font(.subheadline.bold())
+                }
             }
             .padding(16)
             .liquidGlass(cornerRadius: EVPMetrics.cardRadius)
@@ -200,12 +244,26 @@ struct SettingsView: View {
 
     private var languageDetail: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("English").foregroundStyle(.white)
-                Spacer()
-                PhIcon(name: "check", size: 20).foregroundStyle(EVPTheme.orangeLight)
+            ForEach(AppLanguage.allCases, id: \.rawValue) { language in
+                Button {
+                    withAnimation(EVPAnimation.spring) {
+                        appLanguage = language.rawValue
+                    }
+                } label: {
+                    HStack {
+                        Text(language.displayName).foregroundStyle(.white)
+                        Spacer()
+                        if appLanguage == language.rawValue {
+                            PhIcon(name: "check", size: 20)
+                                .foregroundStyle(EVPTheme.orangeLight)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
-            Text("More interface languages will be added by the community. EVP Media is open source — translations are welcome.")
+            Text("বাংলা translates the main interface. Video titles and track names stay as they are. More languages will be added by the community — EVP Media is open source, translations are welcome.")
                 .font(.caption).foregroundStyle(.white.opacity(0.6))
         }
         .padding(16)

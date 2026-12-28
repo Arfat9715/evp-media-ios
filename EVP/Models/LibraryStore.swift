@@ -130,9 +130,14 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         items.append(contentsOf: fileItems)
         var ordered: [VideoFolder] = []
         if let camera = folderList.first(where: { $0.id == "camera-roll" }) { ordered.append(camera) }
+        // One Downloads folder only: imported files and a linked
+        // folder actually named "Downloads" are the same place to
+        // the user, so they merge into the single entry below
+        // instead of showing "Downloads" twice.
+        let downloadsCount = fileItems.filter { isInDownloads($0) }.count
         ordered.append(VideoFolder(id: "downloads", name: "Downloads",
-                                   count: fileItems.count, icon: "download-simple", tintName: "blue"))
-        for folder in linkedFolderURLs {
+                                   count: downloadsCount, icon: "download-simple", tintName: "blue"))
+        for folder in linkedFolderURLs where folder.lastPathComponent != "Downloads" {
             let count = fileItems.filter {
                 if case .external(let path) = $0.source { return path.hasPrefix(folder.path + "/") }
                 return false
@@ -151,7 +156,7 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         case "camera-roll":
             return videos.filter { !$0.isImported }
         case "downloads":
-            return videos.filter { $0.isImported }
+            return videos.filter { isInDownloads($0) }
         case let id where id.hasPrefix("linked:"):
             let prefix = String(id.dropFirst("linked:".count)) + "/"
             return videos.filter {
@@ -171,6 +176,19 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
         }
     }
 
+    /// Imported/Documents files plus anything in a linked folder
+    /// named Downloads — the one merged Downloads folder.
+    private func isInDownloads(_ item: VideoItem) -> Bool {
+        switch item.source {
+        case .file: return true
+        case .external(let path):
+            return linkedFolderURLs.contains {
+                $0.lastPathComponent == "Downloads" && path.hasPrefix($0.path + "/")
+            }
+        case .photo: return false
+        }
+    }
+
     var continueWatching: [VideoItem] {
         videos
             .filter { item in
@@ -178,6 +196,16 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
                 return p.position > 5 && p.fraction < 0.95
             }
             .sorted { (progress[$0.id]?.updatedAt ?? .distantPast) > (progress[$1.id]?.updatedAt ?? .distantPast) }
+    }
+
+    /// Watch history: every video with saved progress, most
+    /// recent first (including finished ones, which drop out of
+    /// Continue Watching).
+    var historyItems: [VideoItem] {
+        videos
+            .filter { progress[$0.id] != nil }
+            .sorted { (progress[$0.id]?.updatedAt ?? .distantPast)
+                > (progress[$1.id]?.updatedAt ?? .distantPast) }
     }
 
     var favoriteItems: [VideoItem] { videos.filter { favorites.contains($0.id) } }
@@ -189,6 +217,14 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
 
     func addToPlaylist(_ item: VideoItem) {
         if !playlist.contains(item.id) { playlist.append(item.id) }
+    }
+
+    func removeFromPlaylist(_ item: VideoItem) {
+        playlist.removeAll { $0 == item.id }
+    }
+
+    func removeFromHistory(_ item: VideoItem) {
+        progress.removeValue(forKey: item.id)
     }
 
     func recordProgress(id: String, position: TimeInterval, duration: TimeInterval) {
@@ -325,7 +361,10 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
             return
         }
         var bookmarks = UserDefaults.standard.array(forKey: "evp.folderBookmarks") as? [Data] ?? []
-        if !linkedFolderURLs.contains(where: { $0.path == url.path }) {
+        let normalized = url.standardizedFileURL.resolvingSymlinksInPath().path
+        if !linkedFolderURLs.contains(where: {
+            $0.standardizedFileURL.resolvingSymlinksInPath().path == normalized
+        }) {
             bookmarks.append(bookmark)
             UserDefaults.standard.set(bookmarks, forKey: "evp.folderBookmarks")
         }
@@ -356,7 +395,10 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
             var stale = false
             guard let url = try? URL(resolvingBookmarkData: data, options: [.withoutUI],
                                      relativeTo: nil, bookmarkDataIsStale: &stale),
-                  !linkedFolderURLs.contains(where: { $0.path == url.path }) else { continue }
+                  !linkedFolderURLs.contains(where: {
+                      $0.standardizedFileURL.resolvingSymlinksInPath().path
+                          == url.standardizedFileURL.resolvingSymlinksInPath().path
+                  }) else { continue }
             _ = url.startAccessingSecurityScopedResource() // held for app lifetime
             linkedFolderURLs.append(url)
         }
@@ -397,6 +439,9 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
     private func fileItems() -> [VideoItem] {
         resolveLinkedFolders()
         var seen = Set<String>()
+        // Same video copied into Imported AND still in the linked
+        // Downloads folder must appear once, not twice.
+        var seenNameSize = Set<String>()
         var items: [VideoItem] = []
         func scan(_ root: URL, external: Bool) {
             let keys: [URLResourceKey] = [.creationDateKey, .isRegularFileKey]
@@ -404,9 +449,13 @@ final class LibraryStore: NSObject, ObservableObject, PHPhotoLibraryChangeObserv
                 at: root, includingPropertiesForKeys: keys,
                 options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return }
             for case let url as URL in enumerator {
+                let values = try? url.resourceValues(
+                    forKeys: [.isRegularFileKey, .fileSizeKey])
+                let nameSize = "\(url.lastPathComponent.lowercased())|\(values?.fileSize ?? -1)"
                 guard Self.videoExtensions.contains(url.pathExtension.lowercased()),
-                      (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
-                      seen.insert(url.standardizedFileURL.path).inserted else { continue }
+                      values?.isRegularFile == true,
+                      seen.insert(url.standardizedFileURL.path).inserted,
+                      seenNameSize.insert(nameSize).inserted else { continue }
                 let created = (try? url.resourceValues(forKeys: [.creationDateKey]))?.creationDate
                 if external {
                     items.append(VideoItem(

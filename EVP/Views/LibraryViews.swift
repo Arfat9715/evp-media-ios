@@ -137,7 +137,8 @@ struct SectionHeader: View {
 
 struct LibraryView: View {
     @EnvironmentObject var store: LibraryStore
-    @Binding var playing: VideoItem?
+    @AppStorage("evp.appLanguage") private var appLanguage = "en"
+    @Binding var playing: PlayRequest?
     @State private var search = ""
     @State private var importing = false
     @State private var linkingFolder = false
@@ -166,13 +167,14 @@ struct LibraryView: View {
                 searchBar
                 if search.isEmpty, !store.continueWatching.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
-                        SectionHeader(title: "Continue Watching")
+                        SectionHeader(title: tr("Continue Watching", appLanguage))
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 14) {
                                 ForEach(store.continueWatching) { item in
                                     VideoCard(item: item,
                                               progressFraction: store.progress[item.id]?.fraction) {
-                                        playing = item
+                                        playing = PlayRequest(item: item,
+                                                              queue: store.continueWatching)
                                     }
                                     .frame(width: 240)
                                 }
@@ -182,7 +184,7 @@ struct LibraryView: View {
                 }
                 if search.isEmpty {
                     VStack(alignment: .leading, spacing: 12) {
-                        SectionHeader(title: "Folders")
+                        SectionHeader(title: tr("Folders", appLanguage))
                         HStack(spacing: 12) {
                             ForEach(store.folders.prefix(3)) { folder in
                                 NavigationLink(value: folder) { FolderCard(folder: folder) }
@@ -193,8 +195,8 @@ struct LibraryView: View {
                 }
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        SectionHeader(title: "All Videos")
-                        Button(sortNewest ? "Newest" : "Name") { sortNewest.toggle() }
+                        SectionHeader(title: tr("All Videos", appLanguage))
+                        Button(sortNewest ? tr("Newest", appLanguage) : tr("Name", appLanguage)) { sortNewest.toggle() }
                             .font(.subheadline.bold())
                             .foregroundStyle(EVPTheme.orangeLight)
                     }
@@ -206,7 +208,7 @@ struct LibraryView: View {
                             ForEach(filtered) { item in
                                 VideoCard(item: item,
                                           progressFraction: store.progress[item.id]?.fraction) {
-                                    playing = item
+                                    playing = PlayRequest(item: item, queue: filtered)
                                 }
                                 .contextMenu { itemMenu(item) }
                             }
@@ -241,11 +243,21 @@ struct LibraryView: View {
         Button {
             store.toggleFavorite(item)
         } label: {
-            Label(store.favorites.contains(item.id) ? "Remove from Favorites" : "Add to Favorites",
-                  systemImage: "heart")
+            Label {
+                Text(tr(store.favorites.contains(item.id)
+                        ? "Remove from Favorites" : "Add to Favorites", appLanguage))
+            } icon: { PhIcon(name: "heart", size: 18) }
         }
-        Button { store.addToPlaylist(item) } label: {
-            Label("Add to Playlist", systemImage: "list.bullet")
+        if store.playlist.contains(item.id) {
+            Button { store.removeFromPlaylist(item) } label: {
+                Label { Text(tr("Remove from Playlist", appLanguage)) }
+                    icon: { PhIcon(name: "playlist", size: 18) }
+            }
+        } else {
+            Button { store.addToPlaylist(item) } label: {
+                Label { Text(tr("Add to Playlist", appLanguage)) }
+                    icon: { PhIcon(name: "playlist", size: 18) }
+            }
         }
     }
 
@@ -261,10 +273,10 @@ struct LibraryView: View {
             Spacer()
             Menu {
                 Button { importing = true } label: {
-                    Label("Import Videos", systemImage: "square.and.arrow.down")
+                    Label { Text(tr("Import Videos", appLanguage)) } icon: { PhIcon(name: "download-simple", size: 18) }
                 }
                 Button { linkingFolder = true } label: {
-                    Label("Add Folder (e.g. Downloads)", systemImage: "folder.badge.plus")
+                    Label { Text(tr("Add Folder (e.g. Downloads)", appLanguage)) } icon: { PhIcon(name: "folder", size: 18) }
                 }
             } label: {
                 PhIcon(name: "plus", size: 23).foregroundStyle(.white)
@@ -303,7 +315,7 @@ struct LibraryView: View {
     private var searchBar: some View {
         HStack(spacing: 10) {
             PhIcon(name: "magnifying-glass", size: 21).foregroundStyle(.white.opacity(0.6))
-            TextField("Search videos, folders…", text: $search)
+            TextField(tr("Search videos, folders…", appLanguage), text: $search)
                 .foregroundStyle(.white)
                 .autocorrectionDisabled()
             if !search.isEmpty {
@@ -359,10 +371,11 @@ struct FolderCard: View {
 
 struct FoldersView: View {
     @EnvironmentObject var store: LibraryStore
+    @AppStorage("evp.appLanguage") private var appLanguage = "en"
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("Folders").font(.largeTitle.bold()).foregroundStyle(.white)
+                Text(tr("Folders", appLanguage)).font(.largeTitle.bold()).foregroundStyle(.white)
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 14),
                                     GridItem(.flexible(), spacing: 14)], spacing: 14) {
                     ForEach(store.folders) { folder in
@@ -379,7 +392,7 @@ struct FoldersView: View {
 
 struct FolderDetailView: View {
     let folder: VideoFolder
-    @Binding var playing: VideoItem?
+    @Binding var playing: PlayRequest?
     @EnvironmentObject var store: LibraryStore
     var body: some View {
         ScrollView {
@@ -403,7 +416,8 @@ struct FolderDetailView: View {
                                     GridItem(.flexible(), spacing: 14)], spacing: 18) {
                     ForEach(store.videos(in: folder)) { item in
                         VideoCard(item: item, progressFraction: store.progress[item.id]?.fraction) {
-                            playing = item
+                            playing = PlayRequest(item: item,
+                                                  queue: store.videos(in: folder))
                         }
                     }
                 }
@@ -419,12 +433,14 @@ struct FolderDetailView: View {
 
 struct FavoritesView: View {
     @EnvironmentObject var store: LibraryStore
-    @Binding var playing: VideoItem?
+    @AppStorage("evp.appLanguage") private var appLanguage = "en"
+    @Binding var playing: PlayRequest?
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                Text("Favorites").font(.largeTitle.bold()).foregroundStyle(.white)
-                if store.favoriteItems.isEmpty && store.playlistItems.isEmpty {
+                Text(tr("Favorites", appLanguage)).font(.largeTitle.bold()).foregroundStyle(.white)
+                if store.favoriteItems.isEmpty && store.playlistItems.isEmpty
+                    && store.historyItems.isEmpty {
                     Text("Long-press a video in the Library to add it here.")
                         .foregroundStyle(.white.opacity(0.65))
                         .frame(maxWidth: .infinity)
@@ -432,25 +448,48 @@ struct FavoritesView: View {
                         .liquidGlass(cornerRadius: 24)
                 }
                 if !store.favoriteItems.isEmpty {
-                    SectionHeader(title: "Favorites")
-                    grid(store.favoriteItems)
+                    SectionHeader(title: tr("Favorites", appLanguage))
+                    grid(store.favoriteItems) { item in
+                        Button { store.toggleFavorite(item) } label: {
+                            Label { Text(tr("Remove from Favorites", appLanguage)) }
+                                icon: { PhIcon(name: "heart", size: 18) }
+                        }
+                    }
                 }
                 if !store.playlistItems.isEmpty {
-                    SectionHeader(title: "Playlist")
-                    grid(store.playlistItems)
+                    SectionHeader(title: tr("Playlist", appLanguage))
+                    grid(store.playlistItems) { item in
+                        Button { store.removeFromPlaylist(item) } label: {
+                            Label { Text(tr("Remove from Playlist", appLanguage)) }
+                                icon: { PhIcon(name: "playlist", size: 18) }
+                        }
+                    }
+                }
+                if !store.historyItems.isEmpty {
+                    SectionHeader(title: tr("History", appLanguage))
+                    grid(store.historyItems) { item in
+                        Button { store.removeFromHistory(item) } label: {
+                            Label { Text(tr("Remove from History", appLanguage)) }
+                                icon: { PhIcon(name: "clock-counter-clockwise", size: 18) }
+                        }
+                    }
                 }
             }
             .padding(.horizontal, 18)
             .padding(.bottom, 128)
         }
     }
-    private func grid(_ items: [VideoItem]) -> some View {
+    private func grid<MenuContent: View>(
+        _ items: [VideoItem],
+        @ViewBuilder menu: @escaping (VideoItem) -> MenuContent
+    ) -> some View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 14),
                             GridItem(.flexible(), spacing: 14)], spacing: 18) {
             ForEach(items) { item in
                 VideoCard(item: item, progressFraction: store.progress[item.id]?.fraction) {
-                    playing = item
+                    playing = PlayRequest(item: item, queue: items)
                 }
+                .contextMenu { menu(item) }
             }
         }
     }

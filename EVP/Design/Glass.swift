@@ -39,6 +39,82 @@ struct GlassPressStyle: ButtonStyle {
     }
 }
 
+/// Apple Gallery-style elastic drag: pulling a button, pill or bar
+/// moves and stretches it slightly toward the finger (rubber-band,
+/// capped so it never travels far), and letting go springs it back
+/// with a soft bounce. It is a *simultaneous* gesture with a small
+/// minimum distance, so a plain tap still fires the button exactly
+/// as before, and dragging off the control and releasing still
+/// cancels the tap like a native iOS button. Player swipe gestures
+/// live on the surface underneath and are untouched.
+struct ElasticDragModifier: ViewModifier {
+    /// Furthest the control can be pulled from its resting place.
+    var maxOffset: CGFloat = 14
+    /// Extra stretch along the drag direction at full pull.
+    var stretch: CGFloat = 0.06
+    var enabled: Bool = true
+
+    @State private var offset: CGSize = .zero
+    @State private var pull: CGSize = .zero  // raw finger translation
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(x: scaleX, y: scaleY, anchor: anchor)
+            .offset(offset)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 10)  // taps with slight finger jitter still fire (CC/speed first tap)
+                    .onChanged { value in
+                        guard enabled else { return }
+                        let t = value.translation
+                        pull = t
+                        // Rubber band: follows the finger at first,
+                        // then resists, asymptotically capped.
+                        offset = CGSize(
+                            width: maxOffset * CGFloat(tanh(Double(t.width * 0.35 / maxOffset))),
+                            height: maxOffset * CGFloat(tanh(Double(t.height * 0.35 / maxOffset))))
+                    }
+                    .onEnded { _ in
+                        withAnimation(.spring(response: 0.38, dampingFraction: 0.55)) {
+                            offset = .zero
+                            pull = .zero
+                        }
+                    }
+            )
+            .onChange(of: enabled) { _, isEnabled in
+                if !isEnabled {
+                    withAnimation(.spring(response: 0.38, dampingFraction: 0.55)) {
+                        offset = .zero
+                        pull = .zero
+                    }
+                }
+            }
+    }
+
+    private var scaleX: CGFloat {
+        1 + stretch * min(abs(pull.width) / 60, 1)
+    }
+    private var scaleY: CGFloat {
+        1 + stretch * min(abs(pull.height) / 60, 1)
+    }
+    /// Anchor on the side opposite the pull (dominant axis only),
+    /// so the control stretches *toward* the finger instead of
+    /// growing evenly in every direction.
+    private var anchor: UnitPoint {
+        if abs(pull.width) >= abs(pull.height) {
+            return UnitPoint(x: pull.width > 0 ? 0 : 1, y: 0.5)
+        }
+        return UnitPoint(x: 0.5, y: pull.height > 0 ? 0 : 1)
+    }
+}
+
+extension View {
+    func elasticDrag(maxOffset: CGFloat = 14, stretch: CGFloat = 0.06,
+                     enabled: Bool = true) -> some View {
+        modifier(ElasticDragModifier(maxOffset: maxOffset, stretch: stretch,
+                                     enabled: enabled))
+    }
+}
+
 /// Liquid Glass surface. Uses the real iOS 26 glassEffect when available,
 /// and a material + specular rim fallback on earlier systems so the
 /// design still reads as floating glass everywhere.
@@ -107,6 +183,7 @@ struct GlassCircleButton: View {
                 .contentShape(Circle())
         }
         .buttonStyle(GlassPressStyle())
+        .elasticDrag()
     }
 }
 

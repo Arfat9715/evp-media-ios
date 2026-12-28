@@ -24,6 +24,17 @@ struct VideoItem: Identifiable, Hashable {
     }
 }
 
+/// What the user tapped, plus the list it was tapped in (All
+/// Videos, a folder, Favorites, Playlist, Continue Watching).
+/// That list is the player's queue: the bottom previous/next
+/// buttons walk it, disabled at either end (no wrap-around).
+struct PlayRequest: Identifiable, Hashable {
+    let item: VideoItem
+    let queue: [VideoItem]
+    var id: String { item.id }
+    var index: Int { queue.firstIndex { $0.id == item.id } ?? 0 }
+}
+
 struct VideoFolder: Identifiable, Hashable {
     let id: String
     let name: String

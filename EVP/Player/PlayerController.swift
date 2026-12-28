@@ -40,14 +40,24 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     @Published var isReady = false
     @Published var videoAspect: CGFloat = 0
     @Published var hasEnded = false
+    // Equalizer (MobileVLCKit VLCAudioEqualizer), persisted.
+    @Published var eqEnabled = false
+    @Published var eqPresetName = "Flat"
+    @Published var eqPreamp: Float = 0
+    @Published var eqBands: [Float] = []
+    @Published var eqFrequencies: [Float] = []
+    // Audio / subtitle delay in milliseconds, persisted.
+    @Published var audioDelayMs = 0
+    @Published var subtitleDelayMs = 0
 
     let player = VLCMediaPlayer()
-    private let url: URL
-    private let resumeAt: TimeInterval
+    private var url: URL
+    private var resumeAt: TimeInterval
     private var didStart = false
     private var didApplyPreferences = false
     private var suppressResume = false
     private var pendingSeek: TimeInterval?
+    private var pauseAfterRestart = false
     // User's track choices survive replay/restart (fresh media
     // resets libVLC to its defaults) and track-list refreshes.
     private var desiredAudioID: Int32?
@@ -57,6 +67,7 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     private weak var surfaceView: UIView?
     var onProgress: ((TimeInterval, TimeInterval) -> Void)?
     private var thumbnailCache: [Int: UIImage] = [:]
+    private var thumbnailAsset: AVURLAsset?
     private var thumbnailsUnsupported = false
     private var didPrefetchThumbnails = false
 
@@ -68,17 +79,36 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         // Playback speed persists across videos and app launches.
         let savedRate = UserDefaults.standard.float(forKey: "evp.playbackRate")
         if savedRate > 0 { rate = savedRate }
+        loadEqualizerSettings()
+        let defaults = UserDefaults.standard
+        audioDelayMs = defaults.integer(forKey: "evp.audioDelayMs")
+        subtitleDelayMs = defaults.integer(forKey: "evp.subtitleDelayMs")
         player.media = makeMedia()
+        applyEqualizer()
     }
 
     private func makeMedia() -> VLCMedia {
         let media = VLCMedia(url: url)
-        // Subtitle size from Settings (libVLC freetype relative size).
-        let size = UserDefaults.standard.double(forKey: "evp.subtitleSize")
-        if size > 0 {
-            media.addOption("--freetype-rel-fontsize=\(max(10, min(40, Int(size))))")
-        }
+        // Subtitle size + colour (CC sheet / Settings). libVLC
+        // media options use the ":name=value" form; the freetype
+        // relative size is a divisor (16 = normal, smaller =
+        // bigger text), so the UI size is mapped onto it:
+        // UI 14 -> 23 (small), 20 -> 16 (normal), 32 -> 10 (huge).
+        let defaults = UserDefaults.standard
+        let size = defaults.double(forKey: "evp.subtitleSize")
+        let uiSize = size > 0 ? min(max(size, 14), 32) : 20
+        let relSize = Int((16.0 * 20.0 / uiSize).rounded())
+        media.addOption(":freetype-rel-fontsize=\(relSize)")
+        let colorID = defaults.string(forKey: "evp.subtitleColor") ?? "white"
+        media.addOption(":freetype-color=\(SubtitleColorOption.option(for: colorID).vlcValue)")
         return media
+    }
+
+    /// Rebuild the current media at the same position so new
+    /// subtitle size/colour options take effect immediately.
+    /// Track choices, speed and volume are preserved.
+    func applySubtitleStyle() {
+        restart(from: currentTime, resumePlaying: isPlaying)
     }
 
     private func addSidecarSubtitles() {
@@ -120,6 +150,48 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
         player.drawable = view
         view.setNeedsLayout()
         view.layoutIfNeeded()
+    }
+
+    /// Switch to another video in the queue without tearing the
+    /// player down: same surface, same fullscreen, new media.
+    /// Speed and volume carry over; per-video state (tracks,
+    /// thumbnails, resume, aspect) starts clean so the previous
+    /// video's choices never leak into the next one.
+    func load(url newURL: URL, resumeAt newResumeAt: TimeInterval) {
+        onProgress?(currentTime, totalTime)  // save outgoing position
+        url = newURL
+        resumeAt = newResumeAt
+        isPlaying = false
+        currentTime = 0
+        totalTime = 0
+        errorMessage = nil
+        audioTracks = []
+        selectedAudioID = nil
+        subtitles = []
+        selectedSubtitleID = nil
+        isReady = false
+        videoAspect = 0
+        hasEnded = false
+        didApplyPreferences = false
+        suppressResume = false
+        pendingSeek = nil
+        desiredAudioID = nil
+        desiredSubtitleIndex = nil
+        subtitleChoiceMade = false
+        thumbnailCache = [:]
+        thumbnailAsset = nil
+        thumbnailsUnsupported = false
+        didPrefetchThumbnails = false
+        player.stop()
+        player.media = makeMedia()
+        if let view = surfaceView {
+            player.scaleFactor = 0
+            player.videoAspectRatio = nil
+            player.drawable = nil
+            player.drawable = view
+        }
+        player.play()
+        addSidecarSubtitles()
     }
 
     private func start() {
@@ -168,7 +240,8 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     /// the picture comes back instead of staying black; speed,
     /// volume and the user's audio/subtitle choices re-apply
     /// when playback starts (see handleStateChange).
-    private func restart(from time: TimeInterval) {
+    private func restart(from time: TimeInterval, resumePlaying: Bool = true) {
+        pauseAfterRestart = !resumePlaying
         hasEnded = false
         suppressResume = true
         didApplyPreferences = false
@@ -213,6 +286,111 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     func setVolume(_ newVolume: Float) {
         volume = min(max(newVolume, 0), 1)
         player.audio?.volume = Int32(volume * 100)
+    }
+
+    // MARK: - Equalizer
+
+    var eqPresetNames: [String] {
+        VLCAudioEqualizer.presets.map(\.name)
+    }
+
+    private func loadEqualizerSettings() {
+        let defaults = UserDefaults.standard
+        eqEnabled = defaults.bool(forKey: "evp.eqEnabled")
+        eqPresetName = defaults.string(forKey: "evp.eqPreset") ?? "Flat"
+        eqPreamp = defaults.float(forKey: "evp.eqPreamp")
+        let savedBands = (defaults.array(forKey: "evp.eqBands") as? [Double]) ?? []
+        // Band frequencies come from libVLC itself (10 bands).
+        let probe = VLCAudioEqualizer()
+        eqFrequencies = probe.bands
+            .sorted { $0.index < $1.index }
+            .map(\.frequency)
+        eqBands = eqFrequencies.indices.map { index in
+            index < savedBands.count ? Float(savedBands[index]) : 0
+        }
+    }
+
+    private func saveEqualizerSettings() {
+        let defaults = UserDefaults.standard
+        defaults.set(eqEnabled, forKey: "evp.eqEnabled")
+        defaults.set(eqPresetName, forKey: "evp.eqPreset")
+        defaults.set(eqPreamp, forKey: "evp.eqPreamp")
+        defaults.set(eqBands.map(Double.init), forKey: "evp.eqBands")
+    }
+
+    /// Install the current EQ curve on the player (or remove it
+    /// when off). Assigning a VLCAudioEqualizer applies it right
+    /// away and it stays across media changes.
+    func applyEqualizer() {
+        guard eqEnabled else {
+            player.equalizer = nil
+            return
+        }
+        let equalizer = VLCAudioEqualizer()
+        equalizer.preAmplification = min(max(eqPreamp, -20), 20)
+        for band in equalizer.bands where Int(band.index) < eqBands.count {
+            band.amplification = min(max(eqBands[Int(band.index)], -20), 20)
+        }
+        player.equalizer = equalizer
+    }
+
+    func setEqualizerEnabled(_ enabled: Bool) {
+        eqEnabled = enabled
+        saveEqualizerSettings()
+        applyEqualizer()
+    }
+
+    func selectEqualizerPreset(named name: String) {
+        guard let preset = VLCAudioEqualizer.presets.first(where: { $0.name == name })
+        else { return }
+        let equalizer = VLCAudioEqualizer(preset: preset)
+        eqPresetName = name
+        eqPreamp = equalizer.preAmplification
+        eqBands = equalizer.bands
+            .sorted { $0.index < $1.index }
+            .map(\.amplification)
+        eqEnabled = true
+        saveEqualizerSettings()
+        player.equalizer = equalizer
+    }
+
+    func setEqualizerBand(_ index: Int, gain: Float) {
+        guard eqBands.indices.contains(index) else { return }
+        eqBands[index] = gain
+        eqPresetName = "Custom"
+        eqEnabled = true
+        saveEqualizerSettings()
+        applyEqualizer()
+    }
+
+    func setEqualizerPreamp(_ gain: Float) {
+        eqPreamp = gain
+        eqPresetName = "Custom"
+        eqEnabled = true
+        saveEqualizerSettings()
+        applyEqualizer()
+    }
+
+    // MARK: - Audio / subtitle delay
+
+    /// libVLC delay properties are in microseconds; a positive
+    /// value delays that stream. Re-applied whenever playback
+    /// (re)starts, because new media resets them.
+    func applyDelays() {
+        player.currentAudioPlaybackDelay = audioDelayMs * 1000
+        player.currentVideoSubTitleDelay = subtitleDelayMs * 1000
+    }
+
+    func setAudioDelayMs(_ ms: Int) {
+        audioDelayMs = min(max(ms, -5000), 5000)
+        UserDefaults.standard.set(audioDelayMs, forKey: "evp.audioDelayMs")
+        applyDelays()
+    }
+
+    func setSubtitleDelayMs(_ ms: Int) {
+        subtitleDelayMs = min(max(ms, -5000), 5000)
+        UserDefaults.standard.set(subtitleDelayMs, forKey: "evp.subtitleDelayMs")
+        applyDelays()
     }
 
     func selectAudio(_ option: AudioTrackOption) {
@@ -372,38 +550,67 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
     }
 
     /// Frame thumbnail for the scrub preview. AVAsset handles
-    /// MP4/MOV/M4V etc.; MKV and friends return nil and the UI falls
+    /// MP4/MOV/M4V etc. (imported and Downloads files are plain
+    /// file URLs, so they work too); MKV and friends have no
+    /// AVFoundation video track and return nil, and the UI falls
     /// back to a time-only bubble (never a broken box).
+    /// A single failed frame must NOT poison the whole timeline:
+    /// prefetch used to request the exact end time, fail, and
+    /// mark thumbnails unsupported forever — that is why the
+    /// preview never showed. Only a missing video track does.
     func thumbnail(at time: TimeInterval) async -> UIImage? {
-        guard !thumbnailsUnsupported, url.isFileURL, totalTime > 0 else { return nil }
+        guard !thumbnailsUnsupported, url.isFileURL, totalTime > 0 else {
+            return nearestCachedThumbnail(to: time)
+        }
         let bucket = Int(time / 2)  // one cached frame per 2 seconds
         if let cached = thumbnailCache[bucket] { return cached }
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        let asset = thumbnailAsset ?? AVURLAsset(url: url)
+        thumbnailAsset = asset
+        // No AVFoundation video track (MKV/WebM/AVI...): unsupported.
+        let tracks = try? await asset.loadTracks(withMediaType: .video)
+        guard let tracks, !tracks.isEmpty else {
+            thumbnailsUnsupported = true
+            return nearestCachedThumbnail(to: time)
+        }
+        let assetDuration = CMTimeGetSeconds(asset.duration)
+        let limit = assetDuration.isFinite && assetDuration > 0
+            ? assetDuration : totalTime
+        // Never request the exact end (or past it): AVFoundation
+        // fails there even for perfectly good files.
+        let clamped = min(max(time, 0), max(limit - 0.1, 0))
+        let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: 320, height: 320)
         generator.requestedTimeToleranceBefore = CMTime(seconds: 1, preferredTimescale: 600)
         generator.requestedTimeToleranceAfter = CMTime(seconds: 1, preferredTimescale: 600)
-        do {
-            let (cgImage, _) = try await generator.image(
-                at: CMTime(seconds: min(max(time, 0), totalTime), preferredTimescale: 600))
-            let image = UIImage(cgImage: cgImage)
-            if thumbnailCache.count > 120 { thumbnailCache.removeAll() }
-            thumbnailCache[bucket] = image
-            return image
-        } catch {
-            thumbnailsUnsupported = true
-            return nil
+        for attempt in [clamped, max(clamped - 0.5, 0), 0] {
+            if let (cgImage, _) = try? await generator.image(
+                at: CMTime(seconds: attempt, preferredTimescale: 600)) {
+                let image = UIImage(cgImage: cgImage)
+                if thumbnailCache.count > 120 { thumbnailCache.removeAll() }
+                thumbnailCache[bucket] = image
+                return image
+            }
         }
+        // Transient failure: show the closest frame we have
+        // instead of no thumbnail at all, and keep trying later.
+        return nearestCachedThumbnail(to: time)
+    }
+
+    private func nearestCachedThumbnail(to time: TimeInterval) -> UIImage? {
+        let bucket = Int(time / 2)
+        return thumbnailCache.min { abs($0.key - bucket) < abs($1.key - bucket) }?.value
     }
 
     /// Warm the cache across the timeline so scrubbing feels instant.
+    /// Fractions stay inside the video (never the exact end).
     func prefetchThumbnails() {
         guard !didPrefetchThumbnails, totalTime > 0 else { return }
         didPrefetchThumbnails = true
         Task { @MainActor in
-            for step in 0...10 {
+            for step in 0..<10 {
                 if thumbnailsUnsupported { break }
-                _ = await thumbnail(at: totalTime * Double(step) / 10)
+                _ = await thumbnail(at: totalTime * (Double(step) + 0.5) / 10)
             }
         }
     }
@@ -449,10 +656,17 @@ final class PlayerController: NSObject, ObservableObject, VLCMediaPlayerDelegate
                 }
                 applyPreferences()
                 setVolume(volume)
+                applyDelays()
+                if pauseAfterRestart {
+                    pauseAfterRestart = false
+                    player.pause()
+                }
             }
             // libVLC resets rate on new media/restart: re-apply
             // the persisted speed whenever playback (re)starts.
             if player.rate != rate { player.rate = rate }
+            // Same for the equalizer if stop() dropped it.
+            if eqEnabled, player.equalizer == nil { applyEqualizer() }
         case .paused:
             isPlaying = false
         case .ended:

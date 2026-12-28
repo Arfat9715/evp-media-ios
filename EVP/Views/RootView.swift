@@ -5,11 +5,12 @@ struct RootView: View {
     @EnvironmentObject var store: LibraryStore
     @Environment(\.scenePhase) private var scenePhase
     @State private var tab = 0
-    @State private var playing: VideoItem?
+    @State private var playing: PlayRequest?
     @State private var playingURL: URL?
     @State private var preparing = false
     @State private var prepareError: String?
     @AppStorage("evp.askedPermission") private var askedPermission = false
+    @AppStorage("evp.appLanguage") private var appLanguage = "en"
 
     private var needsPermissionPrompt: Bool {
         !askedPermission && store.authorization == .notDetermined
@@ -68,23 +69,28 @@ struct RootView: View {
             Task {
                 if let item = await store.handleOpenedFile(url) {
                     tab = 0
-                    playing = item
+                    // Queue = whole library if it is in there yet,
+                    // else just this video (prev/next disabled).
+                    let queue = store.videos.contains { $0.id == item.id }
+                        ? store.videos : [item]
+                    playing = PlayRequest(item: item, queue: queue)
                 }
             }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await store.reload() } }
         }
-        .onChange(of: playing) { _, item in
-            guard let item else { return }
-            Task { await prepare(item) }
+        .onChange(of: playing) { _, request in
+            guard let request else { return }
+            Task { await prepare(request) }
         }
         .fullScreenCover(item: Binding(
-            get: { playingURL.map { PlayableVideo(item: playing!, url: $0) } },
+            get: { playingURL.map { PlayableVideo(request: playing!, url: $0) } },
             set: { if $0 == nil { playingURL = nil; playing = nil } }
         )) { playable in
-            PlayerView(item: playable.item, url: playable.url,
-                       resumeAt: store.progress[playable.item.id]?.position ?? 0)
+            PlayerView(item: playable.request.item, url: playable.url,
+                       queue: playable.request.queue,
+                       resumeAt: store.progress[playable.request.item.id]?.position ?? 0)
                 .environmentObject(store)
         }
         .alert("Could not open video", isPresented: Binding(
@@ -103,11 +109,11 @@ struct RootView: View {
         }
     }
 
-    private func prepare(_ item: VideoItem) async {
+    private func prepare(_ request: PlayRequest) async {
         preparing = true
         defer { preparing = false }
         do {
-            playingURL = try await store.playableURL(for: item)
+            playingURL = try await store.playableURL(for: request.item)
         } catch {
             prepareError = error.localizedDescription
             playing = nil
@@ -128,10 +134,10 @@ struct RootView: View {
 
     private var tabBar: some View {
         HStack(spacing: 4) {
-            tabButton(0, icon: "video-camera", label: "Library")
-            tabButton(1, icon: "folder", label: "Folders")
-            tabButton(2, icon: "heart", label: "Favorites")
-            tabButton(3, icon: "sun", label: "Settings")
+            tabButton(0, icon: "video-camera", label: tr("Library", appLanguage))
+            tabButton(1, icon: "folder", label: tr("Folders", appLanguage))
+            tabButton(2, icon: "heart", label: tr("Favorites", appLanguage))
+            tabButton(3, icon: "sun", label: tr("Settings", appLanguage))
         }
         .padding(6)
         .liquidGlass(cornerRadius: 34)
@@ -206,7 +212,7 @@ struct RootView: View {
 }
 
 struct PlayableVideo: Identifiable {
-    let item: VideoItem
+    let request: PlayRequest
     let url: URL
-    var id: String { item.id + url.path }
+    var id: String { request.item.id + url.path }
 }
