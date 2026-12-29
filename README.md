@@ -26,7 +26,7 @@ control, gestures, and a library that finds all your videos automatically.
 [Build from source](#build-from-source) ·
 [Privacy](#privacy) ·
 [Credits & licences](#credits--licences)
-
+[Main EVP Media repository](https://github.com/Arfat9715/evp-media) | [EVP Media for Android](https://github.com/Arfat9715/evp-media-android)
 <br />
 
 <img src="docs/demo.gif" alt="EVP Media for iPhone animated demo — Liquid Glass video library and player" width="720" />
